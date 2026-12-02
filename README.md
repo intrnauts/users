@@ -792,7 +792,8 @@ for good once a period ends, with an emailed link to undo it until then:
 1. **Request:** `POST /users/me/delete` with `{"current_password": ...}`. The
    account becomes `inactive`, so the caller's token stops working and login is
    refused ("Your account is scheduled for deletion..."). An email goes out with
-   a **confirm** link and a **keep** link.
+   a **confirm** link and a **keep** link. Until the request is confirmed, the
+   refusal points to both links; after that, to the restore link.
 2. **Keep** (`POST /users/delete/keep`): cancels the request. The account is
    active again.
 3. **Confirm** (`POST /users/delete/confirm`): the purge date moves to
@@ -812,6 +813,25 @@ An admin can't remove the last active admin this way, or through
 `DELETE /users/{user_id}`. If an admin changes the account's status while a
 request is pending, the admin's decision wins: the purge drops the request, and
 keep or restore leave a suspension in place.
+
+So that an admin can see a request before overriding it, the admin user routes
+(`GET /users/`, `GET /users/{user_id}`, `PUT /users/{user_id}`, and the verify,
+suspend and reactivate routes) return `pending_deletion` on each user:
+
+```json
+"pending_deletion": {
+  "state": "requested",
+  "requested_at": "2026-12-02T18:04:11",
+  "confirmed_at": null,
+  "purge_at": "2026-12-16T18:04:11"
+}
+```
+
+`state` is `requested` or `confirmed`. It's `null` when there's no request, when
+self-delete is off (the table isn't read), and whenever the account isn't
+`inactive`, since the purge drops the request then. So the response to a
+`PUT` that sets the account `active` already shows the request as gone. A user's
+own routes (`/users/me`) don't include it.
 
 ### Setup
 
@@ -1138,12 +1158,27 @@ head, and run `alembic upgrade head` once.
 | v0.8.1 | none new; a fixed `0007_add_user_scope` | Replace a 0007 copied from 0.8.0 | 0007 works whatever the existing unique index or constraint on `email` / `username` is called |
 | v0.8.2 | none | | A suspended account can't reset its password by email; `/password-reset/confirm` refuses it with 403 |
 | v0.8.3 | none | | A suspended account can't confirm, cancel or revert an email change; each link is refused with 403 |
+| v0.9.0 | none | | Admin user routes return `AdminUserResponse`, with `pending_deletion`. Custom repositories: new `get_account_deletions(user_ids)`, with a default built on `get_account_deletion` |
 
 Each version's details are in the changelog below.
 
 ## Changelog
 
-### v0.8.3 (Latest)
+### v0.9.0 (Latest)
+- Admin user routes now say when an account has a **pending self-delete
+  request**: `pending_deletion` gives its state (`requested` or `confirmed`),
+  dates and `purge_at`. Before, an admin couldn't tell a user's own request from
+  an account an admin deactivated, and setting it back to active silently
+  cancelled the user's request. Read only with `allow_self_delete` on, and only
+  for inactive accounts. New schemas `AdminUserResponse` and `PendingDeletion`
+  (#92)
+- The login refusal for an account scheduled for deletion now names the links
+  that apply: confirm or keep before the request is confirmed, restore after.
+  It used to mention only keep or restore, though the confirm link still works
+  (#92)
+- No migration
+
+### v0.8.3
 - 🔒 A **suspended** account could still confirm, cancel or revert an email
   change, since those links need no login. `POST /users/me/email/confirm`,
   `POST /users/email/cancel` and `POST /users/email/revert` now refuse a link

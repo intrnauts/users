@@ -1,7 +1,7 @@
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query, Body
 from .models import (
-    UserCreate, UserUpdate, UserSelfUpdate, UserRegister, UserResponse, UserLogin, Token,
+    UserCreate, UserUpdate, UserSelfUpdate, UserRegister, UserResponse, AdminUserResponse, UserLogin, Token,
     RoleCreate, RoleResponse, PermissionCreate, PermissionResponse,
     PasswordResetRequest, PasswordResetConfirm, PasswordChange,
     EmailVerificationConfirm, EmailVerificationResend,
@@ -260,7 +260,7 @@ def create_user_router(
             return {"message": "Password has been reset successfully"}
 
     if include_admin:
-        @router.get("/", response_model=List[UserResponse])
+        @router.get("/", response_model=List[AdminUserResponse])
         async def list_users(
             skip: int = Query(0, ge=0),
             limit: int = Query(100, ge=1, le=1000),
@@ -293,9 +293,9 @@ def create_user_router(
                 # This would need additional logic to filter by role
                 pass
 
-            return await user_service.list_users(skip, limit, filters)
+            return await user_service.admin_view(await user_service.list_users(skip, limit, filters))
 
-        @router.get("/{user_id}", response_model=UserResponse)
+        @router.get("/{user_id}", response_model=AdminUserResponse)
         async def get_user(
             user_id: int,
             current_user = Depends(require_permission("users:read")),
@@ -309,9 +309,9 @@ def create_user_router(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="User not found"
                 )
-            return user
+            return (await user_service.admin_view([user]))[0]
 
-        @router.put("/{user_id}", response_model=UserResponse)
+        @router.put("/{user_id}", response_model=AdminUserResponse)
         async def update_user(
             user_id: int,
             user_data: UserUpdate,
@@ -337,7 +337,7 @@ def create_user_router(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="User not found"
                 )
-            return user
+            return (await user_service.admin_view([user]))[0]
 
         @router.delete("/{user_id}")
         async def delete_user(
@@ -355,7 +355,7 @@ def create_user_router(
                 )
             return {"message": "User deleted successfully"}
 
-        @router.post("/{user_id}/verify", response_model=UserResponse)
+        @router.post("/{user_id}/verify", response_model=AdminUserResponse)
         async def verify_user(
             user_id: int,
             current_user = Depends(require_permission("users:write")),
@@ -369,9 +369,9 @@ def create_user_router(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="User not found"
                 )
-            return user
+            return (await user_service.admin_view([user]))[0]
 
-        @router.post("/{user_id}/suspend", response_model=UserResponse)
+        @router.post("/{user_id}/suspend", response_model=AdminUserResponse)
         async def suspend_user(
             user_id: int,
             suspend_data: UserSuspend = Body(default_factory=UserSuspend),
@@ -391,9 +391,9 @@ def create_user_router(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="User not found"
                 )
-            return user
+            return (await user_service.admin_view([user]))[0]
 
-        @router.post("/{user_id}/reactivate", response_model=UserResponse)
+        @router.post("/{user_id}/reactivate", response_model=AdminUserResponse)
         async def reactivate_user(
             user_id: int,
             current_user = Depends(require_permission("users:write")),
@@ -407,7 +407,7 @@ def create_user_router(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="User not found"
                 )
-            return user
+            return (await user_service.admin_view([user]))[0]
 
         @router.get("/{user_id}/permissions")
         async def get_user_permissions(

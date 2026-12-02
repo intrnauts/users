@@ -504,3 +504,126 @@ class TestRoutes:
 
         assert response.status_code == 403
         assert client.post("/users/delete/keep", json={"token": "x"}).status_code == 403
+
+
+# --- Login message per state (#92) ---------------------------------------------
+
+@pytest.mark.asyncio
+class TestLoginMessage:
+
+    async def refusal(self, user_service):
+        with pytest.raises(HTTPException) as exc_info:
+            await user_service.login(UserLogin(email="member@example.com", password=PASSWORD))
+        return exc_info.value.detail
+
+    async def test_requested_names_confirm_and_keep(self, user_service, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        detail = await self.refusal(user_service)
+
+        assert "confirm the deletion now" in detail and "keep your account" in detail
+        assert "restore" not in detail
+
+    async def test_confirmed_names_restore_only(self, user_service, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_service.confirm_account_deletion(action(fake_email.confirm_token()))
+
+        detail = await self.refusal(user_service)
+
+        assert "restore it" in detail
+        assert "confirm" not in detail and "keep" not in detail
+
+
+# --- Admin API shows a pending deletion (#92) ------------------------------------
+
+@pytest.fixture
+def admin_client(user_service):
+    app = FastAPI()
+    app.include_router(create_user_router())
+    app.dependency_overrides[get_user_service] = lambda: user_service
+    return TestClient(app)
+
+
+@pytest.fixture
+def admin_headers(user_service, member):
+    async def _make():
+        await member(email="admin@example.com", username="admin", is_superuser=True)
+        token = await user_service.login(UserLogin(email="admin@example.com", password=PASSWORD))
+        return {"Authorization": f"Bearer {token.access_token}"}
+    return _make
+
+
+@pytest.mark.asyncio
+class TestAdminPendingDeletion:
+
+    async def test_detail_shows_a_requested_deletion(self, admin_client, admin_headers, user_service, member, fake_email):
+        headers = await admin_headers()
+        user = await member()
+        purge_at = await user_service.request_account_deletion(user.id, request())
+
+        pending = admin_client.get(f"/users/{user.id}", headers=headers).json()["pending_deletion"]
+
+        assert pending["state"] == "requested"
+        assert pending["confirmed_at"] is None
+        assert pending["purge_at"] == purge_at.isoformat()
+
+    async def test_list_shows_a_confirmed_deletion(self, admin_client, admin_headers, user_service, member, fake_email):
+        headers = await admin_headers()
+        user = await member()
+        other = await member(email="other@example.com", username="other")
+        await user_service.request_account_deletion(user.id, request())
+        purge_at = await user_service.confirm_account_deletion(action(fake_email.confirm_token()))
+
+        listed = {u["id"]: u for u in admin_client.get("/users/", headers=headers).json()}
+
+        pending = listed[user.id]["pending_deletion"]
+        assert pending["state"] == "confirmed" and pending["confirmed_at"] is not None
+        assert pending["purge_at"] == purge_at.isoformat()
+        assert listed[other.id]["pending_deletion"] is None
+
+    async def test_an_admin_deactivated_account_has_none(self, admin_client, admin_headers, user_service, member, fake_email):
+        headers = await admin_headers()
+        user = await member()
+        await user_service.update_user(user.id, UserUpdate(status=UserStatus.INACTIVE))
+
+        response = admin_client.get(f"/users/{user.id}", headers=headers).json()
+
+        assert response["status"] == "inactive"
+        assert response["pending_deletion"] is None
+
+    async def test_reactivating_shows_the_request_is_gone(self, admin_client, admin_headers, user_service, member, fake_email):
+        # The purge drops a request once the status isn't inactive, so the
+        # response to the admin's change already shows it as not pending
+        headers = await admin_headers()
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        response = admin_client.put(f"/users/{user.id}", json={"status": "active"}, headers=headers).json()
+
+        assert response["status"] == "active"
+        assert response["pending_deletion"] is None
+
+    async def test_off_never_reads_the_table(self, admin_client, admin_headers, user_service, member, fake_email, monkeypatch):
+        headers = await admin_headers()
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        configure_verification(VerificationConfig())
+
+        async def fail(*args, **kwargs):
+            raise AssertionError("read account_deletions with self-delete off")
+        monkeypatch.setattr(user_service.user_repo, "get_account_deletions", fail)
+
+        response = admin_client.get(f"/users/{user.id}", headers=headers)
+
+        assert response.status_code == 200
+        assert response.json()["pending_deletion"] is None
+
+    async def test_user_facing_responses_do_not_carry_it(self, admin_client, user_service, member, fake_email):
+        await member()
+        token = (await user_service.login(UserLogin(email="member@example.com", password=PASSWORD))).access_token
+
+        me = admin_client.get("/users/me", headers={"Authorization": f"Bearer {token}"}).json()
+
+        assert "pending_deletion" not in me

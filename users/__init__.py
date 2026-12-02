@@ -1,10 +1,10 @@
-__version__ = "0.8.3"
+__version__ = "0.9.0"
 
 # Core models and schemas
 from .models import (
     User, Role, PermissionModel, PasswordResetToken, EmailVerificationToken,
     EmailChangeToken, EmailChangeTokenPurpose,
-    UserCreate, UserUpdate, UserSelfUpdate, UserRegister, UserResponse, UserLogin, Token,
+    UserCreate, UserUpdate, UserSelfUpdate, UserRegister, UserResponse, AdminUserResponse, PendingDeletion, UserLogin, Token,
     RoleCreate, RoleResponse, PermissionCreate, PermissionResponse,
     UserStatus, Permission, configure_base, normalize_email,
     PasswordResetRequest, PasswordResetConfirm, PasswordChange,
@@ -254,7 +254,7 @@ __all__ = [
     # Core models
     "User", "Role", "PermissionModel", "PasswordResetToken", "EmailVerificationToken",
     "EmailChangeToken", "EmailChangeTokenPurpose",
-    "UserCreate", "UserUpdate", "UserSelfUpdate", "UserRegister", "UserResponse", "UserLogin", "Token",
+    "UserCreate", "UserUpdate", "UserSelfUpdate", "UserRegister", "UserResponse", "AdminUserResponse", "PendingDeletion", "UserLogin", "Token",
     "RoleCreate", "RoleResponse", "PermissionCreate", "PermissionResponse",
     "UserStatus", "Permission", "configure_base", "normalize_email",
     "PasswordResetRequest", "PasswordResetConfirm", "PasswordChange",

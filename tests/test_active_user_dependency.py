@@ -19,8 +19,8 @@ PENDING_APPROVAL = "Your account is pending admin approval."
 VERIFY_EMAIL = "Please verify your email address before logging in."
 DEACTIVATED = "Your account has been deactivated. Please contact an admin."
 SCHEDULED = (
-    "Your account is scheduled for deletion. "
-    "Use the link in the email we sent to keep or restore it."
+    "Your account is scheduled for deletion. Use the links in the email "
+    "we sent to confirm the deletion now, or to keep your account."
 )
 SUSPENDED = "Your account has been suspended. Please contact an admin."
 

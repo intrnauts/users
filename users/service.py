@@ -4,6 +4,7 @@ from typing import Optional, List, Dict, Any
 from fastapi import HTTPException, status
 from .models import (
     User, UserCreate, UserUpdate, UserLogin, Token, UserResponse, UserStatus,
+    AdminUserResponse, PendingDeletion,
     PasswordResetRequest, PasswordResetConfirm,
     EmailVerificationConfirm, EmailVerificationResend,
     EmailChangeRequest, EmailChangeTokenAction, EmailChangeTokenPurpose,
@@ -184,8 +185,19 @@ class UserService:
         if user.status == UserStatus.INACTIVE.value:
             # Read only with self-delete on, so apps without migration 0005
             # never touch the table (#29)
-            if config.allow_self_delete and await self.user_repo.get_account_deletion(user.id):
-                return "Your account is scheduled for deletion. Use the link in the email we sent to keep or restore it."
+            if config.allow_self_delete:
+                deletion = await self.user_repo.get_account_deletion(user.id)
+                # Name only the links the latest email has (#92)
+                if deletion and deletion.confirmed_at is None:
+                    return (
+                        "Your account is scheduled for deletion. Use the links in the email "
+                        "we sent to confirm the deletion now, or to keep your account."
+                    )
+                if deletion:
+                    return (
+                        "Your account is scheduled for deletion. Use the link in the email "
+                        "we sent to restore it."
+                    )
             return "Your account has been deactivated. Please contact an admin."
         if user.status == UserStatus.SUSPENDED.value:
             return "Your account has been suspended. Please contact an admin."
@@ -475,6 +487,31 @@ class UserService:
             limit=2, filters={"is_superuser": True, "status": UserStatus.ACTIVE.value}
         )
         return not any(admin.id != user.id for admin in admins)
+
+    async def admin_view(self, users: List[UserResponse]) -> List[AdminUserResponse]:
+        """Users as the admin routes return them, with any pending deletion (#92).
+
+        Deletions are read only with self-delete on, so apps without migration
+        0005 never touch the table (#29), and only for inactive accounts: for any
+        other status the purge drops the request, so it isn't pending.
+        """
+        deletions = {}
+        if get_verification_config().allow_self_delete:
+            inactive = [u.id for u in users if u.status == UserStatus.INACTIVE.value]
+            deletions = await self.user_repo.get_account_deletions(inactive)
+        views = []
+        for user in users:
+            view = AdminUserResponse(**user.model_dump())
+            deletion = deletions.get(user.id)
+            if deletion:
+                view.pending_deletion = PendingDeletion(
+                    state="confirmed" if deletion.confirmed_at else "requested",
+                    requested_at=deletion.requested_at,
+                    confirmed_at=deletion.confirmed_at,
+                    purge_at=deletion.purge_at,
+                )
+            views.append(view)
+        return views
 
     async def list_users(
         self,

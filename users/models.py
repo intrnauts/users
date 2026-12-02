@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional, List, Annotated
+from typing import Optional, List, Annotated, Literal
 from enum import Enum
 from pydantic import BaseModel, EmailStr, Field, BeforeValidator
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Table, UniqueConstraint
@@ -326,6 +326,26 @@ class UserResponse(UserBase):
 
     class Config:
         from_attributes = True
+
+class PendingDeletion(BaseModel):
+    """A user's own deletion request, as an admin sees it (#92).
+
+    state is "requested" until the user confirms, then "confirmed". The account
+    is deleted for good at purge_at unless kept or restored first.
+    """
+    state: Literal["requested", "confirmed"]
+    requested_at: datetime
+    confirmed_at: Optional[datetime] = None
+    purge_at: datetime
+
+class AdminUserResponse(UserResponse):
+    """A user as the admin routes return it (#92).
+
+    pending_deletion is set only when self-delete is on and the account is
+    inactive with a deletion request. Any other status means the request no
+    longer counts: the purge drops it, because the admin's decision wins.
+    """
+    pending_deletion: Optional[PendingDeletion] = None
 
 class UserSuspend(BaseModel):
     """Body of POST /users/{user_id}/suspend. The reason is optional, and is

@@ -137,6 +137,16 @@ class UserRepositoryInterface(ABC):
     async def get_account_deletion(self, user_id: int) -> Optional[AccountDeletion]:
         raise NotImplementedError
 
+    async def get_account_deletions(self, user_ids: List[int]) -> Dict[int, AccountDeletion]:
+        """The deletion requests of these users, by user id (#92). One lookup
+        each by default; implementations can override it with one query."""
+        found = {}
+        for user_id in user_ids:
+            deletion = await self.get_account_deletion(user_id)
+            if deletion:
+                found[user_id] = deletion
+        return found
+
     async def get_account_deletion_by_id(self, deletion_id: int) -> Optional[AccountDeletion]:
         raise NotImplementedError
 
@@ -522,6 +532,12 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
 
     async def get_account_deletion(self, user_id: int) -> Optional[AccountDeletion]:
         return self.db.query(AccountDeletion).filter(AccountDeletion.user_id == user_id).first()
+
+    async def get_account_deletions(self, user_ids: List[int]) -> Dict[int, AccountDeletion]:
+        if not user_ids:
+            return {}
+        rows = self.db.query(AccountDeletion).filter(AccountDeletion.user_id.in_(user_ids)).all()
+        return {row.user_id: row for row in rows}
 
     async def get_account_deletion_by_id(self, deletion_id: int) -> Optional[AccountDeletion]:
         return self.db.query(AccountDeletion).filter(AccountDeletion.id == deletion_id).first()

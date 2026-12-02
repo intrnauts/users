@@ -809,6 +809,17 @@ for good once a period ends, with an emailed link to undo it until then:
 The token routes need no login: the emailed token is the proof. Each token works
 once, and only for its own step.
 
+**Time zone of the emailed date.** The request and confirm emails give the
+purge date. Send the client's IANA zone as an optional `time_zone` on
+`POST /users/me/delete` and `POST /users/delete/confirm`, and the email gives
+the date in that zone and names it ("15 December 2026 (America/Chicago time)").
+Without one, or with a name the server doesn't know, it's in UTC as before;
+an unknown name is ignored, never refused. Each call uses its own zone, since
+the confirm link may be opened on another device. Nothing is stored, and
+`purge_at` in the responses stays UTC. On iOS the zone is
+`TimeZone.current.identifier`; in a browser,
+`Intl.DateTimeFormat().resolvedOptions().timeZone`.
+
 An admin can't remove the last active admin this way, or through
 `DELETE /users/{user_id}`. If an admin changes the account's status while a
 request is pending, the admin's decision wins: the purge drops the request, and
@@ -1163,6 +1174,19 @@ head, and run `alembic upgrade head` once.
 Each version's details are in the changelog below.
 
 ## Changelog
+
+### Unreleased (on `dev`)
+- Self-delete emails can give the purge date in the **user's time zone**.
+  `AccountDeletionRequest` and `AccountDeletionTokenAction` take an optional
+  `time_zone` (IANA name); the request and confirm emails then show the date
+  in it, named, instead of in UTC, which put the date a day out for evening
+  requests west of UTC. Unknown names are ignored. Nothing is stored (#96)
+- Custom email services: `send_account_deletion_requested` and
+  `send_account_deletion_confirmed` get a `time_zone` keyword, but only when
+  the client sent a valid zone. One that doesn't accept it keeps working until
+  a client sends one
+- New dependency: `tzdata`, so zones resolve where the system has no zone files
+- No migration
 
 ### v0.9.0 (Latest)
 - Admin user routes now say when an account has a **pending self-delete

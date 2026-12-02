@@ -1,5 +1,6 @@
 from typing import Optional
 import html
+from datetime import timezone
 import logging
 from dataclasses import dataclass
 import smtplib
@@ -526,14 +527,31 @@ Best regards,
     def _date(when) -> str:
         return f"{when.day} {when:%B %Y}"
 
+    @classmethod
+    def _purge_date(cls, purge_at, time_zone=None) -> str:
+        """The purge date in the reader's zone, named; else in UTC (#96).
+
+        purge_at is naive UTC, as stored. A zone that doesn't resolve here
+        falls back to UTC rather than failing the email.
+        """
+        if time_zone:
+            try:
+                from zoneinfo import ZoneInfo
+                local = purge_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(time_zone))
+                return f"{cls._date(local)} ({time_zone} time)"
+            except Exception:
+                pass
+        return f"{cls._date(purge_at)} (UTC)"
+
     async def send_account_deletion_requested(
-        self, recipient_email: str, confirm_link: str, keep_link: str, purge_at
+        self, recipient_email: str, confirm_link: str, keep_link: str, purge_at,
+        time_zone: Optional[str] = None
     ) -> bool:
         """Acknowledge a deletion request, with links to confirm it or keep the account."""
         body_text = f"""
 Hello,
 
-We received a request to delete your account. It has been deactivated, and it will be deleted for good on {self._date(purge_at)} (UTC).
+We received a request to delete your account. It has been deactivated, and it will be deleted for good on {self._purge_date(purge_at, time_zone)}.
 
 To confirm the deletion, use this link:
 
@@ -551,13 +569,14 @@ Best regards,
         return await self.send_email(recipient_email, "Your Account Deletion Request", body_text)
 
     async def send_account_deletion_confirmed(
-        self, recipient_email: str, restore_link: str, purge_at
+        self, recipient_email: str, restore_link: str, purge_at,
+        time_zone: Optional[str] = None
     ) -> bool:
         """Confirm the deletion is scheduled, with a link to undo it until then."""
         body_text = f"""
 Hello,
 
-You confirmed the deletion of your account. It will be deleted for good on {self._date(purge_at)} (UTC).
+You confirmed the deletion of your account. It will be deleted for good on {self._purge_date(purge_at, time_zone)}.
 
 Until then you can change your mind and restore it with this link:
 

@@ -24,7 +24,10 @@ dependencies = [
     # SQLAlchemy 2.1 stopped installing greenlet, which sqlalchemy.ext.asyncio
     # needs; users/database.py imports it on load, so ask for it (#26).
     "sqlalchemy[asyncio]>=2.0.0",
-    "alembic>=1.8.0"
+    "alembic>=1.8.0",
+    # Zone data for the self-delete emails (#96). zoneinfo reads the system
+    # files first; slim Docker images often have none.
+    "tzdata"
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

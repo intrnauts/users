@@ -1110,7 +1110,9 @@ class UserService:
                 recipient_email=user.email,
                 confirm_link=await self._account_deletion_link("confirm", confirm_token, scope_of(user)),
                 keep_link=await self._account_deletion_link("keep", keep_token, scope_of(user)),
-                purge_at=purge_at
+                purge_at=purge_at,
+                # Only when sent, so email services written before #96 still work
+                **({"time_zone": request_data.time_zone} if request_data.time_zone else {})
             )
         except Exception as e:
             logger.error(f"Failed to send account deletion email: {e}")
@@ -1138,7 +1140,8 @@ class UserService:
             await email_service.send_account_deletion_confirmed(
                 recipient_email=user.email,
                 restore_link=await self._account_deletion_link("restore", restore_token, scope_of(user)),
-                purge_at=purge_at
+                purge_at=purge_at,
+                **({"time_zone": action_data.time_zone} if action_data.time_zone else {})
             )
         except Exception as e:
             logger.error(f"Failed to send account deletion email: {e}")

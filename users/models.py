@@ -41,6 +41,27 @@ NormalizedEmail = Annotated[EmailStr, BeforeValidator(normalize_email)]
 OptionalNormalizedEmail = Annotated[Optional[EmailStr], BeforeValidator(normalize_email)]
 NormalizedEmailStr = Annotated[str, BeforeValidator(normalize_email)]
 
+def known_time_zone(value):
+    """An IANA time zone name the server can resolve, else None (#96).
+
+    For display only, so a zone the server doesn't know (a typo, a name newer
+    than its tz database, Python 3.8 without zoneinfo) is dropped, not refused:
+    the email then gives the date in UTC, as it did before.
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > 64:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(value)
+    except Exception:
+        return None
+    return value
+
+TimeZoneName = Annotated[Optional[str], BeforeValidator(known_time_zone)]
+
 # A scope named in a request body (#70). None means "not given": the request's
 # scope or the default applies. See users.scope.
 OptionalScope = Annotated[Optional[str], Field(max_length=SCOPE_MAX_LENGTH)]
@@ -434,7 +455,12 @@ class EmailChangeTokenAction(BaseModel):
 
 class AccountDeletionRequest(BaseModel):
     current_password: str
+    # The client's IANA zone (e.g. "America/Chicago"); the email gives the
+    # purge date in it. Unknown names are dropped, not refused (#96)
+    time_zone: TimeZoneName = None
 
 class AccountDeletionTokenAction(BaseModel):
     """A token from an account-deletion link: confirm, keep or restore."""
     token: str
+    # Used by confirm only, for the purge date in its email (#96)
+    time_zone: TimeZoneName = None

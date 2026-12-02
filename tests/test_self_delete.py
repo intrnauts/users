@@ -30,13 +30,16 @@ class FakeEmailService:
         self.requested = []   # (to, confirm_link, keep_link, purge_at)
         self.confirmed = []   # (to, restore_link, purge_at)
         self.deleted = []     # to
+        self.time_zones = []  # the time_zone each deletion email got, or "unset" (#96)
 
-    async def send_account_deletion_requested(self, recipient_email, confirm_link, keep_link, purge_at):
+    async def send_account_deletion_requested(self, recipient_email, confirm_link, keep_link, purge_at, **kwargs):
         self.requested.append((recipient_email, confirm_link, keep_link, purge_at))
+        self.time_zones.append(kwargs.get("time_zone", "unset"))
         return True
 
-    async def send_account_deletion_confirmed(self, recipient_email, restore_link, purge_at):
+    async def send_account_deletion_confirmed(self, recipient_email, restore_link, purge_at, **kwargs):
         self.confirmed.append((recipient_email, restore_link, purge_at))
+        self.time_zones.append(kwargs.get("time_zone", "unset"))
         return True
 
     async def send_account_deleted(self, recipient_email):
@@ -83,12 +86,12 @@ def member(create_test_user):
     return _make
 
 
-def request(password=PASSWORD):
-    return AccountDeletionRequest(current_password=password)
+def request(password=PASSWORD, **kwargs):
+    return AccountDeletionRequest(current_password=password, **kwargs)
 
 
-def action(token):
-    return AccountDeletionTokenAction(token=token)
+def action(token, **kwargs):
+    return AccountDeletionTokenAction(token=token, **kwargs)
 
 
 def later(days):
@@ -627,3 +630,94 @@ class TestAdminPendingDeletion:
         me = admin_client.get("/users/me", headers={"Authorization": f"Bearer {token}"}).json()
 
         assert "pending_deletion" not in me
+
+
+# --- The purge date in the user's time zone (#96) -------------------------------
+
+class TestTimeZoneSchema:
+
+    @pytest.mark.parametrize("sent", ["America/Chicago", "  Asia/Dhaka ", "UTC"])
+    def test_a_known_zone_is_kept(self, sent):
+        assert request(time_zone=sent).time_zone == sent.strip()
+        assert action("t", time_zone=sent).time_zone == sent.strip()
+
+    @pytest.mark.parametrize("sent", [None, "", "  ", "Not/AZone", "../../etc/passwd", "/etc/localtime", 42, "A" * 65])
+    def test_anything_else_is_dropped_not_refused(self, sent):
+        assert request(time_zone=sent).time_zone is None
+        assert action("t", time_zone=sent).time_zone is None
+
+    def test_optional(self):
+        assert request().time_zone is None
+        assert action("t").time_zone is None
+
+
+class TestPurgeDateText:
+    # 02:00 UTC on the 16th is 8 PM on the 15th in Austin: the case in #96
+    PURGE_AT = datetime(2026, 12, 16, 2, 0)
+
+    def text(self, time_zone=None):
+        return email_service_module.EmailService._purge_date(self.PURGE_AT, time_zone)
+
+    def test_in_the_users_zone(self):
+        assert self.text("America/Chicago") == "15 December 2026 (America/Chicago time)"
+
+    def test_ahead_of_utc(self):
+        assert self.text("Asia/Dhaka") == "16 December 2026 (Asia/Dhaka time)"
+
+    def test_no_zone_is_utc_as_before(self):
+        assert self.text() == "16 December 2026 (UTC)"
+
+    def test_an_unresolvable_zone_falls_back_to_utc(self):
+        assert self.text("Not/AZone") == "16 December 2026 (UTC)"
+
+    @pytest.mark.asyncio
+    async def test_both_emails_use_it(self, monkeypatch):
+        sent = []
+        service = email_service_module.EmailService.__new__(email_service_module.EmailService)
+        service.config = type("C", (), {"sender_name": "Test"})()
+
+        async def capture(to, subject, body):
+            sent.append(body)
+            return True
+        monkeypatch.setattr(service, "send_email", capture)
+
+        await service.send_account_deletion_requested("a@example.com", "c", "k", self.PURGE_AT, time_zone="America/Chicago")
+        await service.send_account_deletion_confirmed("a@example.com", "r", self.PURGE_AT, time_zone="America/Chicago")
+        await service.send_account_deletion_confirmed("a@example.com", "r", self.PURGE_AT)
+        assert "deleted for good on 15 December 2026 (America/Chicago time)." in sent[0]
+        assert "deleted for good on 15 December 2026 (America/Chicago time)." in sent[1]
+        assert "deleted for good on 16 December 2026 (UTC)." in sent[2]
+
+
+@pytest.mark.asyncio
+class TestTimeZonePassedOn:
+
+    async def test_request_and_confirm_each_pass_their_own(self, user_service, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request(time_zone="America/Chicago"))
+        # Confirmed on another device, in another zone
+        await user_service.confirm_account_deletion(action(fake_email.confirm_token(), time_zone="Europe/London"))
+        assert fake_email.time_zones == ["America/Chicago", "Europe/London"]
+
+    async def test_not_passed_when_not_sent(self, user_service, member, fake_email):
+        """Email services written before #96 don't take time_zone, so it isn't
+        passed at all unless the client sent a zone."""
+        user = await member()
+        await user_service.request_account_deletion(user.id, request(time_zone="Not/AZone"))
+        await user_service.confirm_account_deletion(action(fake_email.confirm_token()))
+        assert fake_email.time_zones == ["unset", "unset"]
+
+    async def test_through_the_routes(self, client, user_service, member, fake_email):
+        await member()
+        token = (await user_service.login(UserLogin(email="member@example.com", password=PASSWORD))).access_token
+
+        response = client.post(
+            "/users/me/delete",
+            json={"current_password": PASSWORD, "time_zone": "America/Chicago"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200
+        # A bad zone doesn't fail the confirm
+        confirmed = client.post("/users/delete/confirm", json={"token": fake_email.confirm_token(), "time_zone": "nope"})
+        assert confirmed.status_code == 200
+        assert fake_email.time_zones == ["America/Chicago", "unset"]

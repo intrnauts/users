@@ -1170,12 +1170,13 @@ head, and run `alembic upgrade head` once.
 | v0.8.2 | none | | A suspended account can't reset its password by email; `/password-reset/confirm` refuses it with 403 |
 | v0.8.3 | none | | A suspended account can't confirm, cancel or revert an email change; each link is refused with 403 |
 | v0.9.0 | none | | Admin user routes return `AdminUserResponse`, with `pending_deletion`. Custom repositories: new `get_account_deletions(user_ids)`, with a default built on `get_account_deletion` |
+| v0.9.1 | none | | New dependency `tzdata`. Custom email services: the two self-delete emails may get a `time_zone` keyword |
 
 Each version's details are in the changelog below.
 
 ## Changelog
 
-### Unreleased (on `dev`)
+### v0.9.1 (Latest)
 - Self-delete emails can give the purge date in the **user's time zone**.
   `AccountDeletionRequest` and `AccountDeletionTokenAction` take an optional
   `time_zone` (IANA name); the request and confirm emails then show the date
@@ -1188,7 +1189,7 @@ Each version's details are in the changelog below.
 - New dependency: `tzdata`, so zones resolve where the system has no zone files
 - No migration
 
-### v0.9.0 (Latest)
+### v0.9.0
 - Admin user routes now say when an account has a **pending self-delete
   request**: `pending_deletion` gives its state (`requested` or `confirmed`),
   dates and `purge_at`. Before, an admin couldn't tell a user's own request from

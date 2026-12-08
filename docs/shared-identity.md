@@ -27,6 +27,14 @@ It does **not** mean:
 - **intertainment ↔ microlearn would follow the dyner.z pattern** (email matching), as planned in intertainment#17.
 - **Orbit (#70, v0.8.0) goes the other way.** Scopes let the same email have separate accounts per tenant. Only Orbit turns them on.
 
+### The intrnauts sites
+
+One backend serves the five intrnauts websites, with one database, so **a single account already works on all five sites**. It's a small version of shared identity inside one app.
+
+- **Whether to keep that is open** (sites#29): scopes (#70) could give each site its own accounts instead. That's the same pull as Orbit's.
+- **It carries its own fix to the package's behaviour.** After a password reset, the package marks the address verified but leaves the account `pending` (#24), so that a reset can't skip an admin's approval. The sites have no approval step, so they replace the reset-confirm route to make the account active as well. That's the kind of per-app fix a central service would make once. A smaller fix in the package would also retire it: when `auto_activate_on_verify` is on, a reset could activate the account, as verifying does. Nothing is filed for that yet.
+- **It shows the version drift.** The sites were still on v0.8.1 when v0.9.1 came out; the upgrade is sites#33.
+
 ### Where email matching is weak
 
 - **Changing an email breaks the link**, on either side.
@@ -63,7 +71,7 @@ Option 2 can be a step toward 3: the stored linked ID is the same thing a centra
 - How would each app hear about a suspension at once: the service calling each app, or each app checking with the service on every request?
 - Which links matter first: dyner.z ↔ intertainment, then intertainment ↔ learning?
 - Should linking always need the user's approval, or is "same verified email" enough?
-- How would Orbit's scopes and a global identity live side by side?
+- How would Orbit's scopes and a global identity live side by side? The same question for the sites, if they move to separate accounts per site (sites#29).
 - The name: `id.intrnauts.io` or `users.intrnauts.io`?
 - Hosting: would it sit on the Dokploy VPS with the apps?
 
@@ -73,6 +81,7 @@ Not started, and not planned yet. Building it isn't only work in this repo: ever
 
 ## Related
 
-- users: #70 (scopes)
+- users: #70 (scopes), #24 (a reset marks the address verified)
 - intertainment: #17 (microlearn integration), intertainment-be#75 (passing the dyner.z `user_id`)
 - dyner.z: #12 (Google / Apple sign-in)
+- sites: #29 (separate accounts per site), #33 (upgrade to v0.9.1)

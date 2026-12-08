@@ -22,7 +22,7 @@ It does **not** mean:
 ## How it works today
 
 - **Shared code, separate databases.** Every app installs this package, but each has its own database. A user ID in one app means nothing in another, and passwords don't carry across.
-- **dyner.z ↔ intertainment links accounts by email.** intertainment looks up the dyner.z user with `GET /api/v1/visits/users/by-email`, then calls dyner.z with a static API key and `?user_id=` to act as that user (intertainment-be#75, dynerz-be PR #141).
+- **dyner.z ↔ intertainment links accounts by email.** intertainment finds the person's dyner.z account by their email and makes its dyner.z calls on that account's behalf, server to server (intertainment-be#75).
 - **microlearn ↔ learningpath share one database and one JWT secret,** so they already have one identity. That works for two sibling apps, but it ties their storage together.
 - **intertainment ↔ microlearn would follow the dyner.z pattern** (email matching), as planned in intertainment#17.
 - **Orbit (#70, v0.8.0) goes the other way.** Scopes let the same email have separate accounts per tenant. Only Orbit turns them on.
@@ -31,9 +31,9 @@ It does **not** mean:
 
 - **Changing an email breaks the link**, on either side.
 - **Different emails in different apps** never match.
-- **An unverified email can link to the wrong person.** dyner.z had no email verification for a while (dyner.z#305, #299).
-- **The API key is a big grant.** With the key and any `user_id`, a caller can act as any dyner.z user. The trust sits with the calling app, not with the user's consent.
-- Email case once broke lookups too (dyner.z#305). That's fixed now with `normalize_email()`.
+- **An unverified email can link to the wrong person** if an app doesn't require email verification.
+- **The trust sits between the apps, not with the user.** The calling app is trusted to act for its users; the user never approves the link.
+- Email case once broke lookups too. That's fixed now with `normalize_email()`.
 
 ## A road considered once and not taken
 
@@ -43,8 +43,8 @@ intertainment's notes (2026-06-03) say running `intrnauts-users` as a **central 
 
 From least to most change:
 
-1. **Harden email matching.** Match only verified emails. After the first match, store the other app's user ID and use it from then on, instead of matching by email every time. Small, and it fixes broken links after an email change. The API-key trust stays as it is.
-2. **Explicit account linking.** From intertainment, the user signs in to dyner.z once and approves the link, much like "Sign in with Google". intertainment stores the dyner.z user ID and a token limited to that user, which replaces the all-users API key. Each app keeps its own accounts, but links are deliberate, reliable and approved by the user. This meets the main reason above without a new service.
+1. **Harden email matching.** Match only verified emails. After the first match, store the other app's user ID and use it from then on, instead of matching by email every time. Small, and it fixes broken links after an email change. The app-to-app trust stays as it is.
+2. **Explicit account linking.** From intertainment, the user signs in to dyner.z once and approves the link, much like "Sign in with Google". intertainment stores the dyner.z user ID and a token limited to that user, instead of relying on app-to-app trust. Each app keeps its own accounts, but links are deliberate, reliable and approved by the user. This meets the main reason above without a new service.
 3. **A central identity service** (`id.intrnauts.io` or `users.intrnauts.io`, name not chosen; built from this package). It owns accounts and passwords and gives each person one permanent ID, using a standard protocol (OpenID Connect). Each app keeps its own sessions and data, and its local `users` row becomes a profile keyed by that ID. Links between apps use the ID. This is the "proper" endgame, and it also gives one password.
    - The package becomes a service to run and keep up, not only a library. If it's down, nobody can sign in anywhere.
    - Existing accounts would need merging: the same email in several apps, with different passwords and IDs.
@@ -75,5 +75,4 @@ Not started, and not planned yet. Building it isn't only work in this repo: ever
 
 - users: #70 (scopes)
 - intertainment: #17 (microlearn integration), intertainment-be#75 (passing the dyner.z `user_id`)
-- dyner.z: #12 (Google / Apple sign-in), #305 (email case), #299 (bot sign-ups, no verification)
-- dynerz-be: PR #141 (the partner key and `?user_id=`)
+- dyner.z: #12 (Google / Apple sign-in)

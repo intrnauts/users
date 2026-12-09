@@ -241,6 +241,36 @@ class TestKeepConfirmRestore:
         with pytest.raises(HTTPException):
             await user_service.restore_account(action(fake_email.confirm_token()))
 
+    async def test_the_confirm_token_can_keep_too(self, user_service, member, fake_email, db_session):
+        # So the Delete link's page can offer "keep my account instead" (#112)
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        await user_service.keep_account(action(fake_email.confirm_token()))
+
+        assert await status_of(user_service, user.id) == UserStatus.ACTIVE
+        assert db_session.query(AccountDeletion).count() == 0
+        assert db_session.query(AccountDeletionToken).count() == 0
+        for spent in (fake_email.confirm_token(), fake_email.keep_token()):
+            with pytest.raises(HTTPException) as exc_info:
+                await user_service.keep_account(action(spent))
+            assert exc_info.value.status_code == 400
+        with pytest.raises(HTTPException) as exc_info:
+            await user_service.confirm_account_deletion(action(fake_email.confirm_token()))
+        assert exc_info.value.status_code == 400
+
+    async def test_the_restore_token_cant_keep(self, user_service, member, fake_email):
+        # Restore has its own route; keep stays for unconfirmed requests
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_service.confirm_account_deletion(action(fake_email.confirm_token()))
+
+        with pytest.raises(HTTPException) as exc_info:
+            await user_service.keep_account(action(fake_email.restore_token()))
+
+        assert exc_info.value.status_code == 400
+        assert await status_of(user_service, user.id) == UserStatus.INACTIVE
+
     async def test_an_expired_token_is_refused(self, user_service, member, fake_email):
         configure_verification(VerificationConfig(
             allow_self_delete=True, account_deletion_unconfirmed_days=0
@@ -621,6 +651,13 @@ class TestRoutes:
 
         assert client.post("/users/delete/keep", json={"token": fake_email.keep_token()}).status_code == 200
         assert client.post("/users/delete/keep", json={"token": fake_email.keep_token()}).status_code == 400
+
+    async def test_keep_through_the_route_with_the_confirm_token(self, client, user_service, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        assert client.post("/users/delete/keep", json={"token": fake_email.confirm_token()}).status_code == 200
+        assert client.post("/users/delete/confirm", json={"token": fake_email.confirm_token()}).status_code == 400
 
     async def test_needs_a_login(self, client, fake_email):
         assert client.post("/users/me/delete", json={"current_password": PASSWORD}).status_code in (401, 403)

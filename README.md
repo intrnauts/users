@@ -796,7 +796,9 @@ for good once a period ends, with an emailed link to undo it until then:
    a **confirm** link and a **keep** link. Until the request is confirmed, the
    refusal points to both links; after that, to the restore link.
 2. **Keep** (`POST /users/delete/keep`): cancels the request. The account is
-   active again.
+   active again. It takes the keep link's token **or the confirm link's**, so
+   the page an app shows for the Delete link can also offer "Keep my account
+   instead" by posting the same token here. A keep token can't confirm.
 3. **Confirm** (`POST /users/delete/confirm`): the purge date moves to
    `account_deletion_grace_days` from now, and an email goes out with a
    **restore** link. Unconfirmed requests are purged too, after
@@ -808,7 +810,7 @@ for good once a period ends, with an emailed link to undo it until then:
    emails the user that it's done. The address can then be registered again.
 
 The token routes need no login: the emailed token is the proof. Each token works
-once, and only for its own step.
+once, and only for its own step, except that keep also takes the confirm token.
 
 **Time zone of the emailed date.** The request and confirm emails give the
 purge date. Send the client's IANA zone as an optional `time_zone` on
@@ -1182,6 +1184,18 @@ head, and run `alembic upgrade head` once.
 Each version's details are in the changelog below.
 
 ## Changelog
+
+### Unreleased (on `dev`)
+- 🐛 The **verification** (signup) and **password reset** emails are now plain
+  text, like every other email the package sends, and their subjects name the
+  app (`sender_name`): "Verify your email address for <app>", "Reset your
+  <app> password". Their old HTML, a styled button with the link repeated as
+  bare text, went to Junk while the plain-text emails reached the Inbox.
+  Method signatures are unchanged (#111)
+- ✨ `POST /users/delete/keep` also takes the request's **confirm** token, so
+  an app's page for the Delete link can offer to keep the account instead.
+  The reverse isn't possible: a keep token still can't confirm (#112)
+- No migration
 
 ### v0.9.2 (Latest)
 - 🐛 An admin status change now **cancels a pending self-delete request at

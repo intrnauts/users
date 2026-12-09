@@ -145,7 +145,11 @@ def create_user_router(
             action_data: AccountDeletionTokenAction,
             user_service: UserService = Depends(get_user_service)
         ):
-            """Cancel an unconfirmed account deletion with the emailed token. No login needed."""
+            """Cancel an unconfirmed account deletion with the emailed token. No login needed.
+
+            Takes the keep link's token or the confirm link's, so the page for
+            the Delete link can also offer to keep the account (#112).
+            """
             await user_service.keep_account(action_data)
             return {"message": "Your account is active again"}
 

@@ -19,6 +19,11 @@ from .scope import DEFAULT_SCOPE, check_scope_allowed, scope_of, scoped_template
 logger = logging.getLogger(__name__)
 
 VERIFY_EMAIL_MESSAGE = "Please verify your email address before logging in."
+# A deletion link for an account an admin has since moved out of inactive (#93)
+ADMIN_CHANGED_DELETION_MESSAGE = (
+    "This deletion request no longer applies: an admin has changed your account's "
+    "status. Contact an admin if you have questions."
+)
 
 class UserService:
     def __init__(
@@ -307,11 +312,15 @@ class UserService:
         if status_change:
             user_data = UserUpdate(**user_data.model_dump(exclude_unset=True, exclude={"status"}))
 
+        # Read before the update, which can change current in place
+        was_inactive = current.status == UserStatus.INACTIVE.value
         user = await self.user_repo.update_user(user_id, user_data)
         if not user:
             return None
         if status_change:
             user = await self._change_status(user, new_status)
+        if was_inactive and user.status != UserStatus.INACTIVE.value:
+            await self._drop_pending_deletion(user.id)
         return self._user_to_response(user)
 
     async def suspend_user(self, user_id: int, reason: Optional[str] = None) -> Optional[UserResponse]:
@@ -327,18 +336,22 @@ class UserService:
         self._refuse_suspending_pending(user)
         await self._refuse_removing_last_admin(user, UserStatus.SUSPENDED.value)
 
+        was_inactive = user.status == UserStatus.INACTIVE.value
         reason = reason.strip() if reason else None
         user = await self._change_status(user, UserStatus.SUSPENDED.value, reason or None)
+        if was_inactive:
+            await self._drop_pending_deletion(user.id)
         return self._user_to_response(user)
 
     async def reactivate_user(self, user_id: int) -> Optional[UserResponse]:
         """Lift a suspension (#48).
 
         The account goes back to the status it had when it was suspended (#75):
-        an inactive account, including one in its self-delete grace period,
-        stays inactive. Accounts suspended before that was recorded, or by a
-        custom repository that doesn't record it, become active as before. Only
-        a move to active emails the user.
+        an inactive account stays inactive. A self-delete request it had was
+        cancelled by the suspension (#94), so it stays inactive without one.
+        Accounts suspended before that was recorded, or by a custom repository
+        that doesn't record it, become active as before. Only a move to active
+        emails the user.
         """
         user = await self.user_repo.get_user_by_id(user_id)
         if not user:
@@ -356,7 +369,24 @@ class UserService:
             else UserStatus.ACTIVE.value
         )
         user = await self._change_status(user, restore_to)
+        if restore_to == UserStatus.INACTIVE.value:
+            # A request left from before the suspension dropped requests (#94)
+            await self._drop_pending_deletion(user.id)
         return self._user_to_response(user)
+
+    async def _drop_pending_deletion(self, user_id: int) -> None:
+        """Cancel a self-delete request after an admin changed the account's status.
+
+        The admin's decision wins (#94): the request and its links go at once,
+        not at the purge date, so a later move back to inactive can't bring the
+        request back. The user isn't emailed. Only with self-delete on, so apps
+        without migration 0005 never touch the table.
+        """
+        if not get_verification_config().allow_self_delete:
+            return
+        deletion = await self.user_repo.get_account_deletion(user_id)
+        if deletion:
+            await self.user_repo.cancel_account_deletion(deletion.id)
 
     async def _change_status(self, user: User, new_status: str, reason: Optional[str] = None) -> User:
         """Set a status that moves an account into or out of suspended.
@@ -1200,11 +1230,9 @@ class UserService:
         return deleted
 
     async def _end_account_deletion(self, deletion) -> bool:
-        user = await self.user_repo.get_user_by_id(deletion.user_id)
-        # Back to active only from the inactive state the request set. If an
-        # admin suspended the account meanwhile, it stays suspended.
-        new_status = UserStatus.ACTIVE.value if user.status == UserStatus.INACTIVE.value else None
-        return await self.user_repo.cancel_account_deletion(deletion.id, status=new_status)
+        # The token was only redeemed for an inactive account (#93), so this
+        # undoes the deactivation the request made
+        return await self.user_repo.cancel_account_deletion(deletion.id, status=UserStatus.ACTIVE.value)
 
     def _require_self_delete(self):
         config = get_verification_config()
@@ -1219,7 +1247,9 @@ class UserService:
         """Look up a live account-deletion token of the given purpose, and its request.
 
         Tokens are removed once acted on, so an unknown, spent, or wrong-purpose
-        token all get the same error.
+        token all get the same error. A request whose account an admin has
+        moved out of inactive no longer applies: it's cancelled and the link
+        refused with 409 (#93).
         """
         found = await self.user_repo.get_account_deletion_token(hash_token(token))
         if not found or found.purpose != purpose.value:
@@ -1232,7 +1262,21 @@ class UserService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Account deletion token has expired"
             )
-        return await self.user_repo.get_account_deletion_by_id(found.deletion_id)
+        deletion = await self.user_repo.get_account_deletion_by_id(found.deletion_id)
+        user = await self.user_repo.get_user_by_id(deletion.user_id) if deletion else None
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired account deletion token"
+            )
+        if user.status != UserStatus.INACTIVE.value:
+            # Left from before admin status changes cancelled requests at once
+            await self.user_repo.cancel_account_deletion(deletion.id)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=ADMIN_CHANGED_DELETION_MESSAGE
+            )
+        return deletion
 
     async def _account_deletion_link(self, action: str, token: str, scope: str) -> str:
         template = await scoped_template(get_verification_config().account_deletion_url_template, scope)

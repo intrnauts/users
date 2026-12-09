@@ -178,3 +178,25 @@ async def test_ses_without_a_client_still_refuses_to_send():
     with patch.object(svc, "_send_via_ses") as sender:
         assert await svc.send_password_reset_email("user@example.com", "tok") is False
     sender.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send, link", [
+    ("send_verification_email", "https://dynerz.net/verify?token=vtok"),
+    ("send_password_reset_email", "https://dynerz.net/reset?token=vtok"),
+])
+async def test_verification_and_reset_are_plain_text_like_the_rest(send, link):
+    """These two went to Junk with their old HTML button, the link repeated as
+    bare text and a generic subject; every plain-text email reached the Inbox (#111)."""
+    ctx, post = _patch_httpx()
+    with ctx:
+        svc = EmailService(_config())
+        template = link.replace("vtok", "{token}")
+        assert await getattr(svc, send)("user@example.com", "vtok", template) is True
+
+    body = post.call_args.kwargs["json"]
+    assert "dyner.z" in body["subject"]
+    assert body["text"].count(link) == 1
+    assert body["html"].count(link) == 1
+    assert "<a " not in body["html"] and "style=" not in body["html"]
+    assert body["html"] == svc._text_to_html(body["text"])

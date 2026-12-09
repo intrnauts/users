@@ -239,6 +239,11 @@ class EmailService:
         logger.error(f"Unknown email provider: {self.config.provider}")
         return False
 
+    @staticmethod
+    def _text_to_html(body_text: str) -> str:
+        """The HTML part of a plain-text email: the text, escaped."""
+        return f"<html><body><p>{html.escape(body_text).replace(chr(10), '<br>')}</p></body></html>"
+
     async def send_password_reset_email(
         self,
         recipient_email: str,
@@ -273,42 +278,23 @@ class EmailService:
         else:
             reset_link = reset_token
 
-        # Email subject
-        subject = "Password Reset Request"
+        # Plain text, like every other email here: the old HTML button plus a
+        # repeated bare link and a generic subject went to Junk (#111)
+        subject = f"Reset your {self.config.sender_name} password"
+        body_text = f"""Hello,
 
-        # Email body (plain text)
-        body_text = f"""
-Hello,
-
-You requested to reset your password. Please use the following to reset your password:
+You asked to reset your password. To choose a new one, use the following link:
 
 {reset_link}
 
 This link will expire in 1 hour.
 
-If you did not request this password reset, please ignore this email.
+If you did not ask for this, please ignore this email.
 
 Best regards,
 {self.config.sender_name}
 """
-
-        # Email body (HTML)
-        body_html = f"""
-<html>
-<head></head>
-<body>
-  <h2>Password Reset Request</h2>
-  <p>Hello,</p>
-  <p>You requested to reset your password. Please click the link below to reset your password:</p>
-  <p><a href="{reset_link}" style="padding: 10px 20px; background-color: #007bff; color: white; text-decoration: none; border-radius: 5px;">Reset Password</a></p>
-  <p>Or copy and paste this link into your browser:</p>
-  <p>{reset_link}</p>
-  <p>This link will expire in <strong>1 hour</strong>.</p>
-  <p>If you did not request this password reset, please ignore this email.</p>
-  <p>Best regards,<br>{self.config.sender_name}</p>
-</body>
-</html>
-"""
+        body_html = self._text_to_html(body_text)
 
         return await self._dispatch(recipient_email, subject, body_text, body_html)
 
@@ -345,12 +331,11 @@ Best regards,
         else:
             verification_link = verification_token
 
-        subject = "Verify Your Email Address"
+        # Plain text, like every other email here (#111)
+        subject = f"Verify your email address for {self.config.sender_name}"
+        body_text = f"""Hello,
 
-        body_text = f"""
-Hello,
-
-Thank you for signing up! Please verify your email address by using the following link:
+Thank you for signing up. To verify your email address, use the following link:
 
 {verification_link}
 
@@ -361,23 +346,7 @@ If you did not create an account, please ignore this email.
 Best regards,
 {self.config.sender_name}
 """
-
-        body_html = f"""
-<html>
-<head></head>
-<body>
-  <h2>Verify Your Email Address</h2>
-  <p>Hello,</p>
-  <p>Thank you for signing up! Please click the link below to verify your email address:</p>
-  <p><a href="{verification_link}" style="padding: 10px 20px; background-color: #28a745; color: white; text-decoration: none; border-radius: 5px;">Verify Email</a></p>
-  <p>Or copy and paste this link into your browser:</p>
-  <p>{verification_link}</p>
-  <p>This link will expire in <strong>24 hours</strong>.</p>
-  <p>If you did not create an account, please ignore this email.</p>
-  <p>Best regards,<br>{self.config.sender_name}</p>
-</body>
-</html>
-"""
+        body_html = self._text_to_html(body_text)
 
         return await self._dispatch(recipient_email, subject, body_text, body_html)
 
@@ -418,7 +387,7 @@ Best regards,
             return False
 
         if body_html is None:
-            body_html = f"<html><body><p>{html.escape(body_text).replace(chr(10), '<br>')}</p></body></html>"
+            body_html = self._text_to_html(body_text)
 
         return await self._dispatch(recipient_email, subject, body_text, body_html)
 

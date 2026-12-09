@@ -1179,10 +1179,17 @@ class UserService:
         return purge_at
 
     async def keep_account(self, action_data: AccountDeletionTokenAction) -> bool:
-        """Cancel an unconfirmed deletion request; the account is active again."""
+        """Cancel an unconfirmed deletion request; the account is active again.
+
+        Takes the keep token or the same request's confirm token (#112), so the
+        page an app shows for the Delete link can offer "keep my account
+        instead". Keeping is the safe choice and both links come in one email.
+        A keep token can't confirm.
+        """
         self._require_self_delete()
         deletion = await self._redeem_account_deletion_token(
-            action_data.token, AccountDeletionTokenPurpose.KEEP
+            action_data.token,
+            AccountDeletionTokenPurpose.KEEP, AccountDeletionTokenPurpose.CONFIRM
         )
         return await self._end_account_deletion(deletion)
 
@@ -1243,8 +1250,8 @@ class UserService:
             )
         return config
 
-    async def _redeem_account_deletion_token(self, token: str, purpose: AccountDeletionTokenPurpose):
-        """Look up a live account-deletion token of the given purpose, and its request.
+    async def _redeem_account_deletion_token(self, token: str, *purposes: AccountDeletionTokenPurpose):
+        """Look up a live account-deletion token of one of the given purposes, and its request.
 
         Tokens are removed once acted on, so an unknown, spent, or wrong-purpose
         token all get the same error. A request whose account an admin has
@@ -1252,7 +1259,7 @@ class UserService:
         refused with 409 (#93).
         """
         found = await self.user_repo.get_account_deletion_token(hash_token(token))
-        if not found or found.purpose != purpose.value:
+        if not found or found.purpose not in {p.value for p in purposes}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid or expired account deletion token"

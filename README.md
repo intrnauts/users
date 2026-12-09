@@ -748,7 +748,8 @@ POST /users/{user_id}/suspend
 - `POST /users/{user_id}/reactivate` lifts the suspension and clears the reason
   and time. The account goes back to the status it had when it was suspended
   (returned on the user as `status_before_suspension`), so an inactive account
-  stays inactive, including one in its self-delete grace period. Only a move
+  stays inactive. A self-delete request it had was cancelled by the suspension,
+  so it stays inactive with no request and isn't purged. Only a move
   back to `active` emails the user. Accounts suspended before migration 0006
   have nothing recorded and become active, as before.
 
@@ -822,8 +823,13 @@ the confirm link may be opened on another device. Nothing is stored, and
 
 An admin can't remove the last active admin this way, or through
 `DELETE /users/{user_id}`. If an admin changes the account's status while a
-request is pending, the admin's decision wins: the purge drops the request, and
-keep or restore leave a suspension in place.
+request is pending (reactivates it, or suspends it, through `PUT` or
+`/suspend`), the admin's decision wins: the request and its links are cancelled
+at once, and the user isn't emailed about it. The emailed links then answer
+400 like any spent link. A request left from before 0.9.2 whose account an
+admin had already moved out of `inactive` is cancelled when one of its links is
+used, and the link answers 409, telling the user an admin changed their
+account.
 
 So that an admin can see a request before overriding it, the admin user routes
 (`GET /users/`, `GET /users/{user_id}`, `PUT /users/{user_id}`, and the verify,
@@ -1175,6 +1181,22 @@ head, and run `alembic upgrade head` once.
 Each version's details are in the changelog below.
 
 ## Changelog
+
+### Unreleased (on `dev`)
+- 🐛 An admin status change now **cancels a pending self-delete request at
+  once**. Reactivating or suspending an account with a request (through
+  `PUT /users/{user_id}` or `/suspend`) removes the request and its links in
+  the same step. Before, they lasted until the purge date: the links still
+  worked, and lifting a suspension, which puts the account back to
+  `inactive` (#75), brought the request back with its old purge date. Now
+  the account stays inactive with no request and isn't purged. The user isn't
+  emailed about the cancellation (#94)
+- 🐛 A confirm link for an account an admin had moved out of `inactive`
+  worked: it emailed "your account will be deleted", though the purge then
+  kept the account. Confirm, keep and restore now refuse such a request with
+  409 and cancel it. With #94 this only happens to requests left from before
+  the upgrade (#93)
+- No migration
 
 ### v0.9.1 (Latest)
 - Self-delete emails can give the purge date in the **user's time zone**.

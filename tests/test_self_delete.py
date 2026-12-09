@@ -254,27 +254,6 @@ class TestKeepConfirmRestore:
         assert exc_info.value.status_code == 400
         assert "expired" in exc_info.value.detail
 
-    async def test_reactivating_keeps_the_grace_period(self, user_service, user_repository, member, fake_email):
-        """An admin suspension lifted during the grace period goes back to
-        inactive, with the deletion still scheduled (#75)."""
-        user = await member()
-        await user_service.request_account_deletion(user.id, request())
-        await user_service.suspend_user(user.id, "Spam")
-
-        result = await user_service.reactivate_user(user.id)
-
-        assert result.status == UserStatus.INACTIVE
-        assert await user_repository.get_account_deletion(user.id) is not None
-
-    async def test_restoring_leaves_an_admin_suspension_alone(self, user_service, member, fake_email):
-        user = await member()
-        await user_service.request_account_deletion(user.id, request())
-        await user_service.suspend_user(user.id, "Spam")
-
-        await user_service.keep_account(action(fake_email.keep_token()))
-
-        assert await status_of(user_service, user.id) == UserStatus.SUSPENDED
-
     async def test_links_use_the_url_template(self, user_service, member, fake_email):
         configure_verification(VerificationConfig(
             allow_self_delete=True,
@@ -287,6 +266,147 @@ class TestKeepConfirmRestore:
         _, confirm, keep, _ = fake_email.requested[0]
         assert confirm.startswith("https://app.example.com/account/delete/confirm?token=")
         assert keep.startswith("https://app.example.com/account/delete/keep?token=")
+
+
+@pytest.mark.asyncio
+class TestAdminStatusChange:
+    """An admin moving the account out of inactive cancels the request at
+    once (#94), and links for a request left from before that are refused
+    (#93)."""
+
+    async def test_reactivating_cancels_the_request_at_once(self, user_service, member, fake_email, db_session):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        await user_service.update_user(user.id, UserUpdate(status=UserStatus.ACTIVE))
+
+        assert db_session.query(AccountDeletion).count() == 0
+        assert db_session.query(AccountDeletionToken).count() == 0
+
+    @pytest.mark.parametrize("how", ["suspend", "put"])
+    async def test_suspending_cancels_the_request(self, user_service, member, fake_email, db_session, how):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        if how == "suspend":
+            await user_service.suspend_user(user.id, "Spam")
+        else:
+            await user_service.update_user(user.id, UserUpdate(status=UserStatus.SUSPENDED))
+
+        assert await status_of(user_service, user.id) == UserStatus.SUSPENDED
+        assert db_session.query(AccountDeletion).count() == 0
+        assert db_session.query(AccountDeletionToken).count() == 0
+
+    async def test_lifting_the_suspension_leaves_it_inactive_without_a_request(self, user_service, user_repository, member, fake_email):
+        """#75 still puts the account back to inactive, but the request is
+        gone, so the purge doesn't delete it."""
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_service.suspend_user(user.id, "Spam")
+
+        result = await user_service.reactivate_user(user.id)
+
+        assert result.status == UserStatus.INACTIVE
+        assert await user_repository.get_account_deletion(user.id) is None
+        assert await user_service.purge_due_deletions(now=later(60)) == 0
+        assert await status_of(user_service, user.id) == UserStatus.INACTIVE
+
+    async def test_the_old_links_stop_working(self, user_service, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_service.suspend_user(user.id, "Spam")
+
+        for call in (
+            user_service.confirm_account_deletion(action(fake_email.confirm_token())),
+            user_service.keep_account(action(fake_email.keep_token())),
+        ):
+            with pytest.raises(HTTPException) as exc_info:
+                await call
+            assert exc_info.value.status_code == 400
+
+        assert await status_of(user_service, user.id) == UserStatus.SUSPENDED
+        assert fake_email.confirmed == []
+
+    async def test_no_email_about_the_cancellation(self, user_service, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        await user_service.update_user(user.id, UserUpdate(status=UserStatus.ACTIVE))
+
+        assert len(fake_email.requested) == 1
+        assert fake_email.confirmed == []
+        assert fake_email.deleted == []
+
+    async def test_other_changes_leave_the_request_alone(self, user_service, user_repository, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+
+        await user_service.update_user(user.id, UserUpdate(first_name="Changed"))
+        await user_service.update_user(user.id, UserUpdate(status=UserStatus.INACTIVE))
+
+        assert await user_repository.get_account_deletion(user.id) is not None
+
+
+@pytest.mark.asyncio
+class TestLeftoverRequest:
+    """A request whose account an admin moved out of inactive before #94, so
+    it and its links still exist (#93). Simulated by setting the status in the
+    repository, past the service."""
+
+    @pytest.mark.parametrize("new_status", ["active", "suspended"])
+    async def test_confirm_is_refused_and_the_request_cancelled(self, user_service, user_repository, member, fake_email, db_session, new_status):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_repository.set_status(user.id, new_status)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await user_service.confirm_account_deletion(action(fake_email.confirm_token()))
+
+        assert exc_info.value.status_code == 409
+        assert "admin" in exc_info.value.detail
+        assert fake_email.confirmed == []
+        assert db_session.query(AccountDeletion).count() == 0
+        assert await status_of(user_service, user.id) == new_status
+
+    async def test_keep_leaves_a_suspension_alone(self, user_service, user_repository, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_repository.set_status(user.id, "suspended")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await user_service.keep_account(action(fake_email.keep_token()))
+
+        assert exc_info.value.status_code == 409
+        assert await status_of(user_service, user.id) == UserStatus.SUSPENDED
+
+    async def test_restore_is_refused(self, user_service, user_repository, member, fake_email, db_session):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_service.confirm_account_deletion(action(fake_email.confirm_token()))
+        await user_repository.set_status(user.id, "suspended")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await user_service.restore_account(action(fake_email.restore_token()))
+
+        assert exc_info.value.status_code == 409
+        assert db_session.query(AccountDeletion).count() == 0
+        assert await status_of(user_service, user.id) == UserStatus.SUSPENDED
+
+    async def test_lifting_a_suspension_drops_it(self, user_service, user_repository, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        # Suspended the old way, keeping the request and where it came from
+        await user_repository.set_status(user.id, "suspended")
+        db_user = await user_repository.get_user_by_id(user.id)
+        if not hasattr(db_user, "status_before_suspension"):
+            pytest.skip("repository doesn't record the status before a suspension")
+        db_user.status_before_suspension = "inactive"
+        user_repository.db.commit()
+
+        result = await user_service.reactivate_user(user.id)
+
+        assert result.status == UserStatus.INACTIVE
+        assert await user_repository.get_account_deletion(user.id) is None
 
 
 @pytest.mark.asyncio
@@ -462,6 +582,16 @@ def client(user_service):
 
 @pytest.mark.asyncio
 class TestRoutes:
+
+    async def test_a_leftover_link_answers_409(self, client, user_service, user_repository, member, fake_email):
+        user = await member()
+        await user_service.request_account_deletion(user.id, request())
+        await user_repository.set_status(user.id, "active")
+
+        response = client.post("/users/delete/confirm", json={"token": fake_email.confirm_token()})
+
+        assert response.status_code == 409
+        assert "admin" in response.json()["detail"]
 
     async def test_the_whole_flow(self, client, user_service, member, fake_email):
         await member()

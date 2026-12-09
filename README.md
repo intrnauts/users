@@ -1180,12 +1180,13 @@ head, and run `alembic upgrade head` once.
 | v0.9.0 | none | | Admin user routes return `AdminUserResponse`, with `pending_deletion`. Custom repositories: new `get_account_deletions(user_ids)`, with a default built on `get_account_deletion` |
 | v0.9.1 | none | | New dependency `tzdata`. Custom email services: the two self-delete emails may get a `time_zone` keyword |
 | v0.9.2 | none | | An admin reactivating or suspending an account cancels its pending self-delete request and links; a request's links answer 409 if an admin has already moved the account out of `inactive` |
+| v0.9.3 | none | | The verification and password-reset emails are plain text, with the app's `sender_name` in the subject. `POST /users/delete/keep` also takes the confirm token |
 
 Each version's details are in the changelog below.
 
 ## Changelog
 
-### Unreleased (on `dev`)
+### v0.9.3 (Latest)
 - 🐛 The **verification** (signup) and **password reset** emails are now plain
   text, like every other email the package sends, and their subjects name the
   app (`sender_name`): "Verify your email address for <app>", "Reset your
@@ -1197,7 +1198,7 @@ Each version's details are in the changelog below.
   The reverse isn't possible: a keep token still can't confirm (#112)
 - No migration
 
-### v0.9.2 (Latest)
+### v0.9.2
 - 🐛 An admin status change now **cancels a pending self-delete request at
   once**. Reactivating or suspending an account with a request (through
   `PUT /users/{user_id}` or `/suspend`) removes the request and its links in

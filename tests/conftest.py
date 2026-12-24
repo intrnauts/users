@@ -1,7 +1,9 @@
 import pytest
 import tempfile
 import os
-from sqlalchemy import create_engine, event
+import uuid
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from users.models import Base
 from users.auth import AuthConfig, configure_auth
@@ -42,9 +44,59 @@ def _sqlite_engine(database_url, schema_path):
 
     return engine
 
+@pytest.fixture(scope="session")
+def postgres_server():
+    """URL of a PostgreSQL server to test on, or None to use SQLite (#12).
+
+    Set USERS_TEST_DATABASE_URL to a server whose user can CREATE DATABASE.
+    The database it names is only connected to, never changed: tests run in
+    throwaway databases made by postgres_database().
+    """
+    url = os.environ.get("USERS_TEST_DATABASE_URL")
+    return make_url(url) if url else None
+
+@pytest.fixture(scope="session")
+def postgres_database(postgres_server):
+    """Factory for empty throwaway databases, dropped when the session ends."""
+    admin = create_engine(postgres_server, isolation_level="AUTOCOMMIT")
+    created = []
+
+    def _create():
+        name = f"users_test_{uuid.uuid4().hex}"
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{name}"'))
+        created.append(name)
+        return postgres_server.set(database=name)
+
+    yield _create
+
+    with admin.connect() as conn:
+        for name in created:
+            conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+    admin.dispose()
+
+@pytest.fixture(scope="session")
+def postgres_engine(postgres_database):
+    """One PostgreSQL database, shared by the session. test_db() fills it."""
+    engine = create_engine(
+        postgres_database(), connect_args={"options": "-c lock_timeout=10s"}
+    )
+    yield engine
+    engine.dispose()
+
 @pytest.fixture
-def test_db():
-    """Create a temporary SQLite database for testing"""
+def test_db(request, postgres_server):
+    """An empty database for one test: PostgreSQL if configured, else SQLite"""
+    if postgres_server is not None:
+        engine = request.getfixturevalue("postgres_engine")
+        # Rebuilt each time, not just emptied: some tests drop tables.
+        with engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA IF EXISTS users CASCADE"))
+            conn.execute(text("CREATE SCHEMA users"))
+            Base.metadata.create_all(bind=conn)
+        yield sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        return
+
     # Create temporary file
     db_fd, db_path = tempfile.mkstemp(suffix='.db')
     schema_fd, schema_path = tempfile.mkstemp(suffix='.users.db')

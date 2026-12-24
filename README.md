@@ -1091,11 +1091,14 @@ naming the accounts, if an email or username is used in more than one scope.
 Run tests with pytest:
 
 ```bash
-# Install test dependencies
-pip install users[dev]
+# Install the package with its test dependencies, from a clone
+pip install -e ".[dev,resend]"
 
-# Run tests
+# Run tests, on SQLite
 pytest
+
+# The same on several cores
+pytest -n auto
 
 # Run with coverage
 pytest --cov=users
@@ -1103,6 +1106,19 @@ pytest --cov=users
 # Run specific test file
 pytest tests/test_auth.py
 ```
+
+To run the suite on PostgreSQL, set `USERS_TEST_DATABASE_URL` to a server whose
+user can create databases. This also turns on `tests/test_migrations.py`, which
+is skipped on SQLite. Tests run in throwaway databases that are dropped
+afterwards; the database in the URL isn't changed.
+
+```bash
+docker run -d --name users-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16-alpine
+USERS_TEST_DATABASE_URL=postgresql+psycopg2://postgres:test@localhost:55432/postgres pytest -n auto
+```
+
+CI runs both on every pull request and on pushes to `dev` and `master`
+(`.github/workflows/ci.yml`).
 
 ## Examples
 
@@ -1186,6 +1202,10 @@ head, and run `alembic upgrade head` once.
 Each version's details are in the changelog below.
 
 ## Changelog
+
+### Unreleased (on `dev`)
+- ⚠️ Needs **Python 3.11** or later; 3.8 to 3.10 are end of life (#12)
+- No migration
 
 ### v0.9.4 (Latest)
 - 🐛 The eight **account notices** (suspended, reactivated, the three for an

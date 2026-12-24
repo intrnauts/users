@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, master]
+  push:
+    branches: [dev, master]
+
+# A new push to a branch makes the previous run irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # One version, the one most apps run, rather than a matrix (#12).
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  sqlite:
+    name: Tests (SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # From pyproject.toml, with no pins or cache, so a missing dependency or
+      # an incompatible new release fails here before it reaches an app.
+      - name: Install
+        run: pip install ".[dev,resend]"
+      - name: Test
+        run: pytest -n auto
+
+  # The package targets PostgreSQL. SQLite fakes the `users` schema with an
+  # ATTACH, so it can't catch schema bugs, and it can't run the migrations.
+  postgres:
+    name: Tests and migrations (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install
+        run: pip install ".[dev,resend]"
+      - name: Test
+        env:
+          USERS_TEST_DATABASE_URL: postgresql+psycopg2://postgres:ci-password@localhost:5432/postgres
+        run: pytest -n auto

@@ -398,10 +398,9 @@ Best regards,
         self, recipient_email: str, confirm_link: str, ttl_hours: int
     ) -> bool:
         """Ask the new address to confirm an email change."""
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-Someone asked to change the email address on their account to this one. To confirm the change, use the following link:
+Someone asked to change the email address on their {self.config.sender_name} account to this one. To confirm the change, use the following link:
 
 {confirm_link}
 
@@ -412,16 +411,15 @@ If you did not ask for this, please ignore this email.
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Confirm Your New Email Address", body_text)
+        return await self.send_email(recipient_email, f"Confirm your new email address for {self.config.sender_name}", body_text)
 
     async def send_email_change_requested_notice(
         self, recipient_email: str, new_email: str, cancel_link: str
     ) -> bool:
         """Tell the current address a change was requested, with a way to stop it."""
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-Someone asked to change the email address on your account from this address to {new_email}. The change happens only once the new address is confirmed.
+Someone asked to change the email address on your {self.config.sender_name} account from this address to {new_email}. The change happens only once the new address is confirmed.
 
 If this wasn't you, cancel the change with the following link. Your password will also be reset, because the request needed it:
 
@@ -432,16 +430,15 @@ If you made this request, you don't need to do anything.
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Email Change Requested", body_text)
+        return await self.send_email(recipient_email, f"Email change requested on your {self.config.sender_name} account", body_text)
 
     async def send_email_change_completed_notice(
         self, recipient_email: str, new_email: str, revert_link: str, ttl_days: int
     ) -> bool:
         """Tell the old address the change happened, with a way to undo it."""
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-The email address on your account was changed from this address to {new_email}.
+The email address on your {self.config.sender_name} account was changed from this address to {new_email}.
 
 If this wasn't you, use the following link within {ttl_days} days to put this address back. Your password will also be reset, and the reset link will come to this address:
 
@@ -452,9 +449,11 @@ If you made this change, you don't need to do anything.
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Your Email Address Was Changed", body_text)
+        return await self.send_email(recipient_email, f"Your {self.config.sender_name} email address was changed", body_text)
 
     # Suspension (#48). Also through send_email(); neither carries a link.
+    # Every notice names the app in its subject and first line: generic
+    # "Your Account Has Been Suspended" subjects went to Junk (#116).
 
     async def send_account_suspended_notice(
         self, recipient_email: str, reason: Optional[str] = None, contact: Optional[str] = None
@@ -465,29 +464,27 @@ Best regards,
             f"To ask about it, contact {contact}." if contact
             else "To ask about it, please contact an admin."
         )
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-Your account has been suspended by an admin. You can't log in while it's suspended.
+An admin has suspended your {self.config.sender_name} account, so you can't log in for now.
 {reason_text}
 {contact_text}
 
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Your Account Has Been Suspended", body_text)
+        return await self.send_email(recipient_email, f"About your {self.config.sender_name} account", body_text)
 
     async def send_account_reactivated_notice(self, recipient_email: str) -> bool:
         """Tell a user their suspended account is active again."""
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-Your account is active again. You can log in as before.
+Your {self.config.sender_name} account is active again. You can log in as before.
 
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Your Account Is Active Again", body_text)
+        return await self.send_email(recipient_email, f"Your {self.config.sender_name} account is active again", body_text)
 
     # Self-delete (#29). Through send_email(), so disabled mode logs the
     # recipient and subject only, never the links.
@@ -517,10 +514,9 @@ Best regards,
         time_zone: Optional[str] = None
     ) -> bool:
         """Acknowledge a deletion request, with links to confirm it or keep the account."""
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-We received a request to delete your account. It has been deactivated, and it will be deleted for good on {self._purge_date(purge_at, time_zone)}.
+We received a request to delete your {self.config.sender_name} account. It has been deactivated, and it will be deleted for good on {self._purge_date(purge_at, time_zone)}.
 
 To confirm the deletion, use this link:
 
@@ -535,17 +531,16 @@ If you didn't ask for this, use the second link and change your password.
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Your Account Deletion Request", body_text)
+        return await self.send_email(recipient_email, f"Your request to delete your {self.config.sender_name} account", body_text)
 
     async def send_account_deletion_confirmed(
         self, recipient_email: str, restore_link: str, purge_at,
         time_zone: Optional[str] = None
     ) -> bool:
         """Confirm the deletion is scheduled, with a link to undo it until then."""
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-You confirmed the deletion of your account. It will be deleted for good on {self._purge_date(purge_at, time_zone)}.
+You confirmed the deletion of your {self.config.sender_name} account. It will be deleted for good on {self._purge_date(purge_at, time_zone)}.
 
 Until then you can change your mind and restore it with this link:
 
@@ -554,19 +549,18 @@ Until then you can change your mind and restore it with this link:
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Your Account Will Be Deleted", body_text)
+        return await self.send_email(recipient_email, f"Your {self.config.sender_name} account will be deleted", body_text)
 
     async def send_account_deleted(self, recipient_email: str) -> bool:
         """Tell the user their account is gone."""
-        body_text = f"""
-Hello,
+        body_text = f"""Hello,
 
-Your account has been deleted, as you asked. You can register again with this address at any time.
+Your {self.config.sender_name} account has been deleted, as you asked. You can register again with this address at any time.
 
 Best regards,
 {self.config.sender_name}
 """
-        return await self.send_email(recipient_email, "Your Account Has Been Deleted", body_text)
+        return await self.send_email(recipient_email, f"Your {self.config.sender_name} account has been deleted", body_text)
 
 # Global email service instance
 _email_service: Optional[EmailService] = None

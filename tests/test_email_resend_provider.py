@@ -11,6 +11,7 @@ where a silent regression would hide.
 """
 
 import logging
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -200,3 +201,34 @@ async def test_verification_and_reset_are_plain_text_like_the_rest(send, link):
     assert body["html"].count(link) == 1
     assert "<a " not in body["html"] and "style=" not in body["html"]
     assert body["html"] == svc._text_to_html(body["text"])
+
+
+_NOTICES = [
+    ("send_email_change_confirmation", ("https://x/confirm", 24)),
+    ("send_email_change_requested_notice", ("new@example.com", "https://x/cancel")),
+    ("send_email_change_completed_notice", ("new@example.com", "https://x/revert", 7)),
+    ("send_account_suspended_notice", ("Spam", "help@example.com")),
+    ("send_account_reactivated_notice", ()),
+    ("send_account_deletion_requested", ("https://x/c", "https://x/k", datetime(2026, 12, 16))),
+    ("send_account_deletion_confirmed", ("https://x/r", datetime(2026, 12, 16))),
+    ("send_account_deleted", ()),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send, args", _NOTICES, ids=[n for n, _ in _NOTICES])
+async def test_every_account_notice_names_the_app(send, args):
+    """The suspension notice went to Junk with the subject "Your Account Has
+    Been Suspended": generic, Title Case, no app name. The reset email, which
+    names the app, reached the Inbox from the same sender (#116)."""
+    ctx, post = _patch_httpx()
+    with ctx:
+        svc = EmailService(_config())
+        assert await getattr(svc, send)("user@example.com", *args) is True
+
+    body = post.call_args.kwargs["json"]
+    assert "dyner.z" in body["subject"]
+    assert body["subject"] != body["subject"].title()
+    first_line = body["text"].split("\n\n")[1]
+    assert body["text"].startswith("Hello,\n\n")
+    assert "dyner.z" in first_line

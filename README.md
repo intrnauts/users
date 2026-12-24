@@ -1181,12 +1181,22 @@ head, and run `alembic upgrade head` once.
 | v0.9.1 | none | | New dependency `tzdata`. Custom email services: the two self-delete emails may get a `time_zone` keyword |
 | v0.9.2 | none | | An admin reactivating or suspending an account cancels its pending self-delete request and links; a request's links answer 409 if an admin has already moved the account out of `inactive` |
 | v0.9.3 | none | | The verification and password-reset emails are plain text, with the app's `sender_name` in the subject. `POST /users/delete/keep` also takes the confirm token |
+| v0.9.4 | none | | The account notices (suspension, reactivation, email change, deletion) have new subjects and first lines that name the app (`sender_name`) |
 
 Each version's details are in the changelog below.
 
 ## Changelog
 
-### v0.9.3 (Latest)
+### v0.9.4 (Latest)
+- 🐛 The eight **account notices** (suspended, reactivated, the three for an
+  email change and the three for a deletion) now name the app (`sender_name`)
+  in the subject and in the first line, and no longer start with a blank line.
+  Their generic subjects, such as "Your Account Has Been Suspended", read like
+  phishing, and the suspension notice went to Junk. Method signatures are
+  unchanged (#116)
+- No migration
+
+### v0.9.3
 - 🐛 The **verification** (signup) and **password reset** emails are now plain
   text, like every other email the package sends, and their subjects name the
   app (`sender_name`): "Verify your email address for <app>", "Reset your

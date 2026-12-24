@@ -1,6 +1,6 @@
 # Shared identity across the apps: notes
 
-Status: **ideas only, nothing decided.** First written 2026-12-08, bringing together what had come up in dyner.z, intertainment and the learning projects.
+Status: **a direction, nothing being built yet.** The order is set (2026-12-24): links between the apps first, social sign-in after. Whether to build a central service is still open. First written 2026-12-08, bringing together what had come up in dyner.z, intertainment and the learning projects.
 
 ## What "shared identity" means here
 
@@ -65,11 +65,62 @@ From least to most change:
 
 Option 2 can be a step toward 3: the stored linked ID is the same thing a central `sub` would be later. But only option 3 meets all three reasons (links, one place to manage users, fewer versions). Options 1 and 2 meet only the first.
 
+## Direction: OAuth, links first (2026-12-24)
+
+OAuth 2.0 is wanted for two things, in this order:
+
+1. **Reliable links between the apps** (the higher need). One app issues logins or permissions that another accepts, as in options 2 and 3 above.
+2. **Social sign-in:** Apple, Google, perhaps GitHub and others, not all of them (dyner.z#12).
+
+OAuth covers permission. OpenID Connect, the layer on top of it, covers identity. The links need both.
+
+The rest of this section is the proposed way to get there. The details get settled when the work is picked up.
+
+### One module for options 2 and 3
+
+The provider side could be one opt-in module in this package. Turned on in dyner.z, it gives option 2. Turned on in a central service, it gives option 3. So a dyner.z ↔ intertainment pilot isn't wasted if the central service comes later. Use an established library (Authlib, for example) for the protocol, and keep the accounts, rules and screens here.
+
+### One "linked identities" table
+
+It records "this account is also user X at provider Y", where the provider is one of our apps, Google, Apple or GitHub. Designed for all of them from the start, it makes social sign-in later mostly a matter of adding providers, plus two changes:
+
+- **Accounts without a password.** `hashed_password` is required today.
+- **A safe rule for joining an existing account.** A matching email isn't enough: it must be verified on both sides.
+
+### Why links come before social sign-in
+
+Apple's "Hide My Email" gives a person a relay address. Someone who uses it in one app never matches their account in another by email, so social sign-in would make email matching weaker than it is now.
+
+### Apple's rule
+
+App Store guideline 4.8 covers App Store apps, not websites. An app that uses a third-party login for the main account must also offer one that collects only name and email, lets people hide their email, and doesn't track them for advertising without consent. Sign in with Apple qualifies. So an iOS app would add it in the same release as its first social login. Linking an existing account to another of our apps shouldn't trigger the rule, since it isn't how the person signs in. **Reread the current text before building:** the exact wording wasn't confirmed on 2026-12-24.
+
+### Before the pilot
+
+- **CI** (#12).
+- **Revoking tokens** (#7) and **rate limiting** (#6). Both matter more once one login opens several apps.
+- **Public/private key signing** for tokens other apps check. Tokens are signed with a shared secret (HS256) by default, and anyone who can check such a token can also forge one.
+
+### Releasing it to a few apps first
+
+- **Off by default,** like scopes (#70), so other apps see no change.
+- **A pre-release** (`v0.10.0rc1`, for example) pinned only by the pilot apps. The others stay on the stable release.
+- **No long-lived second branch:** every security fix would have to be made twice.
+- A database migration still reaches every app that upgrades, even with the feature off.
+
+### Descope as a checklist
+
+[Descope](https://www.descope.com) is a commercial identity service. Switching to it isn't the plan, since building our own is the point of this package, but its feature list is a useful checklist. A feature gets added only when one of the apps needs it.
+
+- **Worth borrowing:** acting as an identity provider, merging duplicate accounts, an audit log, passkeys or magic links, authenticator-app MFA (at least for admins).
+- **Not needed:** a visual flow builder, company SSO and SCIM, fine-grained authorization, connectors.
+- **Maybe later:** logins for AI agents (MCP), which build on OAuth.
+
 ## Open questions
 
 - Is "keep it simple" still worth more than managing users in one place and keeping fewer versions in step?
 - How would each app hear about a suspension at once: the service calling each app, or each app checking with the service on every request?
-- Which links matter first: dyner.z ↔ intertainment, then intertainment ↔ learning?
+- Which links matter first: dyner.z ↔ intertainment (proposed as the pilot), then intertainment ↔ learning?
 - Should linking always need the user's approval, or is "same verified email" enough?
 - How would Orbit's scopes and a global identity live side by side? The same question for the sites, if they move to separate accounts per site (sites#29).
 - The name: `id.intrnauts.io` or `users.intrnauts.io`?
@@ -81,7 +132,7 @@ Not started, and not planned yet. Building it isn't only work in this repo: ever
 
 ## Related
 
-- users: #70 (scopes), #24 (a reset marks the address verified)
+- users: #103 (the issue for this), #12 (CI), #7 (revoking tokens), #6 (rate limiting), #70 (scopes), #24 (a reset marks the address verified)
 - intertainment: #17 (microlearn integration), intertainment-be#75 (passing the dyner.z `user_id`)
 - dyner.z: #12 (Google / Apple sign-in)
 - sites: #29 (separate accounts per site), #33 (upgrade to v0.9.1)

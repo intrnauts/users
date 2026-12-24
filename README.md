@@ -1203,6 +1203,10 @@ Each version's details are in the changelog below.
 
 ## Changelog
 
+### Unreleased (on `dev`)
+- ⚠️ Needs **Python 3.11** or later; 3.8 to 3.10 are end of life (#12)
+- No migration
+
 ### v0.9.4 (Latest)
 - 🐛 The eight **account notices** (suspended, reactivated, the three for an
   email change and the three for a deletion) now name the app (`sender_name`)

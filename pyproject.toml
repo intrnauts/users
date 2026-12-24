@@ -9,7 +9,9 @@ description = "A flexible user management package for FastAPI backends"
 authors = [{name = "Your Name", email = "your.email@example.com"}]
 license = {text = "MIT"}
 readme = "README.md"
-requires-python = ">=3.8"
+# 3.10 and older are end of life. CI tests 3.12 only; 3.11 is still allowed
+# because an app runs it (#12).
+requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.68.0",
     # EmailStr, used across the schemas, needs the email extra.
@@ -34,10 +36,8 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Framework :: FastAPI",
 ]
 

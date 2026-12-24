@@ -22,12 +22,13 @@ def app_table(db_session):
     """An application table referencing users.id without ON DELETE CASCADE.
 
     It lives in the attached `users` database because SQLite can't enforce a
-    foreign key across attached databases.
+    foreign key across attached databases. SQLite also refuses a schema name
+    after REFERENCES, and PostgreSQL needs one.
     """
+    sqlite = db_session.get_bind().dialect.name == "sqlite"
     db_session.execute(text(
         "CREATE TABLE users.app_notes ("
-        " id INTEGER PRIMARY KEY,"
-        " user_id INTEGER NOT NULL REFERENCES users(id))"
+        f" user_id INTEGER NOT NULL REFERENCES {'users' if sqlite else 'users.users'}(id))"
     ))
     db_session.commit()
 

@@ -48,7 +48,8 @@ classifiers = [
 resend = ["httpx>=0.24.0"]
 mongodb = ["motor>=3.0.0", "pymongo>=4.0.0"]
 redis = ["redis>=4.0.0"]
-dev = ["pytest>=7.0.0", "pytest-asyncio>=0.20.0", "black>=22.0.0", "isort>=5.0.0", "mypy>=1.0.0"]
+# httpx: FastAPI's TestClient. psycopg2-binary: the tests on PostgreSQL (#12).
+dev = ["pytest>=7.0.0", "pytest-asyncio>=0.20.0", "pytest-xdist>=3.0.0", "httpx>=0.24.0", "psycopg2-binary>=2.9.0", "black>=22.0.0", "isort>=5.0.0", "mypy>=1.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/yourusername/users"

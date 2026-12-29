@@ -1,11 +1,11 @@
 from abc import ABC, abstractmethod
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
 from .models import (
     User, Role, PermissionModel, PasswordResetToken, EmailVerificationToken, EmailChangeToken,
-    AccountDeletion, AccountDeletionToken, AccountDeletionTokenPurpose, UserStatus,
+    AccountDeletion, AccountDeletionToken, AccountDeletionTokenPurpose, UserStatus, RateLimit,
     UserCreate, UserUpdate, normalize_email
 )
 from .deletion import run_on_user_delete
@@ -167,6 +167,29 @@ class UserRepositoryInterface(ABC):
 
     async def list_due_account_deletions(self, now: datetime, limit: int = 100) -> List[AccountDeletion]:
         raise NotImplementedError
+
+    # Rate limits (#6). Not abstract: a custom repository keeps working, with no
+    # limits until it implements both.
+
+    async def count_attempt(
+        self, user_id: int, action: str, now: datetime, *,
+        max_attempts: int = 0, window: timedelta = timedelta(hours=1),
+        block_for: Optional[timedelta] = None, min_interval: timedelta = timedelta(0)
+    ) -> Optional[datetime]:
+        """Count an attempt, unless it's over a limit.
+
+        Returns None if it was counted and may go ahead, else when to try again.
+        Once max_attempts are counted within window, later ones are refused for
+        block_for, or until the window ends if it's None. min_interval is the
+        shortest time between two attempts. 0 turns either limit off. A refused
+        attempt isn't counted, so it doesn't extend the wait. Check and count
+        must be one step, so attempts made at once can't pass the limit together.
+        """
+        return None
+
+    async def clear_attempts(self, user_id: int, action: str) -> None:
+        """Forget the attempts counted for an action, which lifts its block."""
+        return None
 
 class SQLAlchemyUserRepository(UserRepositoryInterface):
     def __init__(self, db_session: Session):
@@ -591,6 +614,48 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         return self.db.query(AccountDeletion).filter(
             AccountDeletion.purge_at <= now
         ).order_by(AccountDeletion.purge_at).limit(limit).all()
+
+    async def count_attempt(
+        self, user_id: int, action: str, now: datetime, *,
+        max_attempts: int = 0, window: timedelta = timedelta(hours=1),
+        block_for: Optional[timedelta] = None, min_interval: timedelta = timedelta(0)
+    ) -> Optional[datetime]:
+        # Locks the account until the commit, so attempts made at once are
+        # counted one by one, the first ever (which has no row yet) included
+        if not self.db.query(User.id).filter(User.id == user_id).with_for_update().first():
+            self.db.rollback()
+            return None
+
+        row = self.db.query(RateLimit).populate_existing().filter(
+            RateLimit.user_id == user_id, RateLimit.action == action
+        ).first()
+        retry_at = None
+        if row is None:
+            row = RateLimit(
+                user_id=user_id, action=action, window_started_at=now, count=0, last_at=now
+            )
+            self.db.add(row)
+        else:
+            if row.blocked_until is not None and now < row.blocked_until:
+                retry_at = row.blocked_until
+            elif min_interval and now < row.last_at + min_interval:
+                retry_at = row.last_at + min_interval
+            elif row.blocked_until is not None or now >= row.window_started_at + window:
+                row.window_started_at, row.count, row.blocked_until = now, 0, None
+
+        if retry_at is None:
+            row.count += 1
+            row.last_at = now
+            if max_attempts and row.count >= max_attempts:
+                row.blocked_until = now + block_for if block_for else row.window_started_at + window
+        self.db.commit()
+        return retry_at
+
+    async def clear_attempts(self, user_id: int, action: str) -> None:
+        self.db.query(RateLimit).filter(
+            RateLimit.user_id == user_id, RateLimit.action == action
+        ).delete(synchronize_session=False)
+        self.db.commit()
 
 class RoleRepository:
     def __init__(self, db_session: Session):

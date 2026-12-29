@@ -87,6 +87,19 @@ class VerificationConfig:
     # carries the bare token.
     verification_url_template: Optional[str] = None
 
+    # Pause login for an account after this many wrong passwords within
+    # login_lockout_minutes, for that many minutes (#6). A password reset lifts
+    # the pause. 0 turns it off. This and the two email limits need migration
+    # 0009, unless all three are 0.
+    login_max_attempts: int = 10
+    login_lockout_minutes: int = 15
+
+    # How often the public routes send one account a password-reset email, and
+    # separately a verification email (#6). Requests over a limit get the usual
+    # reply and send nothing. 0 turns a limit off.
+    email_min_interval_seconds: int = 60
+    email_max_per_hour: int = 5
+
 def generate_token() -> str:
     """Generate a new random token to send to a user."""
     return secrets.token_urlsafe(TOKEN_BYTES)

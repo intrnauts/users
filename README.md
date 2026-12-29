@@ -1109,6 +1109,55 @@ It's required: the column is on the `User` model, so every user query fails
 without it. The upgrade signs nobody out. Tokens from before it count as version
 0, so they work until they expire or are revoked.
 
+## Rate Limits
+
+On by default, per account:
+
+- **Login:** after 10 wrong passwords within 15 minutes, login for that account
+  is paused for 15 minutes. It answers 429 with a `Retry-After` header, even for
+  the right password. A correct login before that clears the count, and a
+  password reset by email lifts the pause at once. Devices already signed in
+  keep working. Someone who knows the address can cause a pause on purpose.
+- **Emails:** `POST /users/password-reset/request` and
+  `POST /users/verify-email/resend` each send one account at most 1 email a
+  minute and 5 an hour, counted from the first. Over that, the reply is the same
+  and nothing is sent. The link sent last keeps working.
+
+The 429 shows that the address has an account. Registration already does.
+
+| `VerificationConfig` field | Default | Effect |
+|---|---|---|
+| `login_max_attempts` | `10` | Wrong passwords before the pause. `0` turns it off |
+| `login_lockout_minutes` | `15` | How long they are counted for, and how long the pause lasts |
+| `email_min_interval_seconds` | `60` | Shortest time between two emails of a kind. `0` turns it off |
+| `email_max_per_hour` | `5` | Emails of a kind per hour. `0` turns it off |
+
+**Not covered:** one address trying a few passwords on many accounts, and mass
+registration. Limit those per address at your gateway.
+
+**In your own code:**
+
+- `login()` and `authenticate_user()` on `UserService` apply the login limit. An
+  app that checks passwords itself isn't covered.
+- `request_password_reset()` and `resend_verification_email()` send every time,
+  so an admin's action is never dropped. If your own route lets anyone call one,
+  pass `limited=True`.
+- A custom repository has no limits until it implements `count_attempt()` and
+  `clear_attempts()`.
+
+### Database migration
+
+`migrations/0009_add_rate_limits.py` adds one table, `users.rate_limits`:
+
+```bash
+cp migrations/0009_add_rate_limits.py <your-project>/alembic/versions/
+# set down_revision to your current head, then
+alembic upgrade head
+```
+
+It's required unless `login_max_attempts`, `email_min_interval_seconds` and
+`email_max_per_hour` are all `0`: without the table, every login fails.
+
 ## Models
 
 ### User Model
@@ -1208,10 +1257,12 @@ python advanced_fastapi_app.py
 - Implement proper CORS policies
 - Use environment variables for sensitive configuration
 - Enable database connection encryption in production
-- Rate-limit `/users/login`, `/users/password-reset/request` and
-  `/users/verify-email/resend` at your gateway - the package does not do this
-- Note that a password reset does not revoke access tokens already issued to
-  that user; they remain valid until they expire
+- The package limits failed logins and emails per account (see
+  [Rate Limits](#rate-limits)). Limit requests per address at your gateway: the
+  package doesn't
+- A password reset or change revokes the access tokens already issued (see
+  [Revoking Access Tokens](#revoking-access-tokens)). If you decode tokens
+  yourself, check `ver` too
 - Access tokens carry the user's email (`sub`) and id (`uid`). A token is only
   accepted for the account it was issued to, so if an account is deleted and
   its address registered again, the old account's tokens don't reach the new

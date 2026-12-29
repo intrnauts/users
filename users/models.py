@@ -1,8 +1,8 @@
 from datetime import datetime
 from typing import Optional, List, Annotated, Literal
 from enum import Enum
-from pydantic import BaseModel, EmailStr, Field, BeforeValidator
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Table, UniqueConstraint
+from pydantic import BaseModel, EmailStr, Field, BeforeValidator, PrivateAttr
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Table, UniqueConstraint, event, inspect
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 from .scope import DEFAULT_SCOPE, SCOPE_MAX_LENGTH
@@ -150,8 +150,38 @@ class User(Base):
     scope = Column(
         String(SCOPE_MAX_LENGTH), nullable=False, default=DEFAULT_SCOPE, server_default=DEFAULT_SCOPE
     )
+    # Access tokens carry the version they were issued at and stop working when
+    # it moves on (#7). The listeners below move it.
+    token_version = Column(Integer, nullable=False, default=0, server_default="0")
 
     roles = relationship("Role", secondary=user_roles, back_populates="users")
+
+# Revoking access tokens (#7). Done on the model, not in the repository, so an app
+# that sets hashed_password or status on a User itself revokes them too. A bulk
+# Query.update() or raw SQL goes around these and must move token_version itself.
+
+def _revoke_access_tokens(user: User) -> None:
+    # Added up by the database, so two changes at once can't end on one version
+    user.token_version = User.token_version + 1
+
+@event.listens_for(User.hashed_password, "set", active_history=True)
+def _password_changed(user, value, old_value, initiator):
+    if inspect(user).persistent and value != old_value:
+        _revoke_access_tokens(user)
+
+@event.listens_for(User.status, "set", active_history=True)
+def _status_changed(user, value, old_value, initiator):
+    """Tokens from before a suspension or deactivation don't come back with the account.
+
+    Moved on the way back, not on the way out: until then the status check
+    refuses the token, and tells the user why (#61).
+    """
+    if (
+        inspect(user).persistent
+        and value == UserStatus.ACTIVE.value
+        and old_value in (UserStatus.SUSPENDED.value, UserStatus.INACTIVE.value)
+    ):
+        _revoke_access_tokens(user)
 
 class Role(Base):
     __tablename__ = "roles"
@@ -344,9 +374,16 @@ class UserResponse(UserBase):
     suspended_at: Optional[datetime] = None
     status_before_suspension: Optional[str] = None
     roles: List[str] = []
+    # For checking a token against the account (#7). Private, so that no API
+    # response includes it.
+    _token_version: int = PrivateAttr(default=0)
 
     class Config:
         from_attributes = True
+
+    @property
+    def token_version(self) -> int:
+        return self._token_version
 
 class PendingDeletion(BaseModel):
     """A user's own deletion request, as an admin sees it (#92).
@@ -391,6 +428,9 @@ class TokenData(BaseModel):
     # The scope of that user (#70). None for tokens issued before it was
     # added, which count as the default scope.
     scope: Optional[str] = None
+    # The user's token_version when the token was issued (#7). None for tokens
+    # issued before it was added, which count as version 0.
+    token_version: Optional[int] = None
     permissions: List[str] = []
 
 class RoleBase(BaseModel):

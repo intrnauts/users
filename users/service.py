@@ -217,6 +217,10 @@ class UserService:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+        # Read with the password that was just checked: if the password changes
+        # before the token is made, the token must not outlive the change (#7)
+        token_version = getattr(user, "token_version", 0) or 0
+
         config = get_verification_config()
 
         # Reject non-active accounts with a clear message
@@ -234,6 +238,20 @@ class UserService:
         # account rejected above
         await self.user_repo.touch_last_login(user.id)
 
+        return await self._issue_token(user, token_version)
+
+    async def issue_token(self, user_id: int) -> Optional[Token]:
+        """A new access token for an account the caller has already authenticated.
+
+        For keeping a session going after change_password(), which revokes the
+        token it was called with (#7). It checks no password and no status.
+        """
+        user = await self.user_repo.get_user_by_id(user_id)
+        if not user:
+            return None
+        return await self._issue_token(user, getattr(user, "token_version", 0) or 0)
+
+    async def _issue_token(self, user: User, token_version: int) -> Token:
         # Get user permissions
         permissions = await self.user_repo.get_user_permissions(user.id)
 
@@ -243,7 +261,8 @@ class UserService:
             user_email=user.email,
             permissions=permissions,
             user_id=user.id,
-            scope=scope_of(user)
+            scope=scope_of(user),
+            token_version=token_version
         )
 
         return Token(
@@ -553,6 +572,11 @@ class UserService:
         return [self._user_to_response(user) for user in users]
 
     async def change_password(self, user_id: int, current_password: str, new_password: str) -> bool:
+        """Change a password, given the current one.
+
+        Revokes every access token already issued to the account (#7), the
+        caller's included. Use issue_token() to keep the caller signed in.
+        """
         user = await self.user_repo.get_user_by_id(user_id)
         if not user:
             return False
@@ -1070,7 +1094,7 @@ class UserService:
         """Make the current password stop working, then send a reset link.
 
         The password is replaced with the hash of a random value nobody knows.
-        Access tokens already issued keep working until they expire (#7).
+        Access tokens already issued stop working too (#7).
         """
         auth_manager = get_auth_manager()
         await self.user_repo.set_password(user_id, auth_manager.hash_password(generate_token()))
@@ -1293,7 +1317,7 @@ class UserService:
 
     def _user_to_response(self, user: User) -> UserResponse:
         role_names = [role.name for role in user.roles] if user.roles else []
-        return UserResponse(
+        response = UserResponse(
             id=user.id,
             email=user.email,
             scope=scope_of(user),
@@ -1311,6 +1335,8 @@ class UserService:
             status_before_suspension=getattr(user, "status_before_suspension", None),
             roles=role_names
         )
+        response._token_version = getattr(user, "token_version", 0) or 0
+        return response
 
 class RoleService:
     def __init__(self, role_repository: RoleRepository):

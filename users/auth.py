@@ -65,6 +65,7 @@ class JWTManager:
             email: str = payload.get("sub")
             user_id = payload.get("uid")
             scope = payload.get("scope")
+            token_version = payload.get("ver")
             permissions: List[str] = payload.get("permissions", [])
 
             if email is None:
@@ -73,8 +74,15 @@ class JWTManager:
                 return None
             if scope is not None and not isinstance(scope, str):
                 return None
+            if token_version is not None and (
+                not isinstance(token_version, int) or isinstance(token_version, bool)
+            ):
+                return None
 
-            return TokenData(email=email, user_id=user_id, scope=scope, permissions=permissions)
+            return TokenData(
+                email=email, user_id=user_id, scope=scope,
+                token_version=token_version, permissions=permissions
+            )
         except JWTError:
             return None
 
@@ -84,7 +92,8 @@ class JWTManager:
         permissions: List[str] = None,
         expires_delta: Optional[timedelta] = None,
         user_id: Optional[int] = None,
-        scope: Optional[str] = None
+        scope: Optional[str] = None,
+        token_version: Optional[int] = None
     ) -> str:
         permissions = permissions or []
         data = {
@@ -98,6 +107,9 @@ class JWTManager:
         # The same id and email can only name one account within a scope (#70)
         if scope is not None:
             data["scope"] = scope
+        # Stops working once the account's version moves on (#7)
+        if token_version is not None:
+            data["ver"] = token_version
         return self.create_access_token(data, expires_delta)
 
 class AuthManager:
@@ -118,15 +130,27 @@ class AuthManager:
         permissions: List[str] = None,
         expires_delta: Optional[timedelta] = None,
         user_id: Optional[int] = None,
-        scope: Optional[str] = None
+        scope: Optional[str] = None,
+        token_version: Optional[int] = None
     ) -> str:
-        return self.jwt_manager.create_user_token(user_email, permissions, expires_delta, user_id, scope)
+        return self.jwt_manager.create_user_token(
+            user_email, permissions, expires_delta, user_id, scope, token_version
+        )
 
     def verify_token(self, token: str) -> Optional[TokenData]:
         return self.jwt_manager.verify_token(token)
 
     def get_token_expiry_time(self) -> int:
         return self.config.access_token_expire_minutes * 60
+
+def token_is_current(token_data: TokenData, user) -> bool:
+    """Whether a token was issued since the account's tokens were last revoked (#7).
+
+    The package's dependencies already check this. Call it in an app that
+    verifies tokens in its own code. user is a User or a UserResponse. A token
+    without a version counts as version 0, the version every account starts at.
+    """
+    return (token_data.token_version or 0) == (getattr(user, "token_version", 0) or 0)
 
 # Default auth manager instance (will be configured by the user)
 _auth_manager: Optional[AuthManager] = None

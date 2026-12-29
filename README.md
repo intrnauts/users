@@ -670,8 +670,8 @@ Other safeguards:
   acts on it. Each link is refused with 403 and nothing changes. The link isn't
   used up, so one that is still live works again after reactivation.
 
-**Limit:** access tokens already issued keep working until they expire, even
-after a cancel or revert. Keep `access_token_expire_minutes` short (#7).
+A cancel or revert also ends every session already open, as any password change
+does. See [Revoking Access Tokens](#revoking-access-tokens).
 
 ### Database migration
 
@@ -730,6 +730,7 @@ POST /users/{user_id}/suspend
   there is one and how to reach an admin. Email is best effort: a failed send
   doesn't undo the suspension.
 - A suspended user can't log in (401), and tokens already issued stop working.
+  They don't come back after a reactivation: the user logs in again.
 - A suspended user can't reset their password by email. A reset request sends
   nothing and gets the same reply as an unknown address, and a reset link sent
   before the suspension is refused (403) but stays valid until it expires, so
@@ -1052,6 +1053,61 @@ so every user query fails without it. Existing accounts land in the default
 scope, and with scopes off every account stays there, so email and username
 stay unique as before. A downgrade aborts,
 naming the accounts, if an email or username is used in more than one scope.
+
+## Revoking Access Tokens
+
+An access token stops working (401) before it expires when:
+
+- the account's password is reset or changed, by any route, or replaced by an
+  email-change cancel or revert;
+- the account comes back from `suspended` or `inactive`. Until then the token is
+  refused because of the status.
+
+Each account has a `token_version`, and login puts it in the token as `ver`. A
+token is refused once the account's version has moved on. The version isn't in any
+API response.
+
+**After `POST /users/change-password`** the token it was called with stops working
+too. The response carries a new one (`access_token`, `token_type`, `expires_in`,
+next to `message`): store it to keep this device signed in. An app that ignores
+it sends the user back to the login page.
+
+**Setting a password in your own code** revokes tokens too if you assign
+`user.hashed_password` on a `User`. A bulk `Query.update()` or raw SQL doesn't:
+add 1 to `token_version` in the same statement. A custom repository has to do the
+same in `set_password()`, and whenever an account returns to `active`.
+
+### Apps that make or check tokens themselves
+
+- **Checking:** if you call `verify_token()` instead of using the package's
+  dependencies, add the check, or revoked tokens keep working there:
+
+  ```python
+  from users import token_is_current
+
+  if not token_is_current(token_data, user):
+      raise HTTPException(status_code=401, detail="Could not validate credentials")
+  ```
+
+- **Making:** put the version in the token, as `token_version=user.token_version`
+  to `create_access_token()` or as the claim `ver` if you encode it yourself.
+  **Without it, the package refuses every token you make for an account once its
+  password has changed**, new ones included.
+
+### Database migration
+
+`migrations/0008_add_user_token_version.py` adds the `token_version` column
+(non-null, default 0):
+
+```bash
+cp migrations/0008_add_user_token_version.py <your-project>/alembic/versions/
+# set down_revision to your current head, then
+alembic upgrade head
+```
+
+It's required: the column is on the `User` model, so every user query fails
+without it. The upgrade signs nobody out. Tokens from before it count as version
+0, so they work until they expire or are revoked.
 
 ## Models
 

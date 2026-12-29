@@ -2,7 +2,7 @@ from typing import Optional, List
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
-from .auth import get_auth_manager
+from .auth import get_auth_manager, token_is_current
 from .models import User, TokenData
 from .service import UserService
 from .repository import SQLAlchemyUserRepository
@@ -96,8 +96,11 @@ async def _token_is_for(token_data: TokenData, user, request: Optional[Request] 
     The email must still match, as it did when tokens were looked up by email,
     so changing the address still ends the sessions that used the old one. The
     scope must be the account's (#70) and, if the app says which scope the
-    request belongs to, that one too.
+    request belongs to, that one too. A password change or reset ends every
+    token issued before it (#7).
     """
+    if not token_is_current(token_data, user):
+        return False
     if token_data.email != user.email:
         return False
     if token_data.user_id is not None and token_data.user_id != user.id:

@@ -297,6 +297,32 @@ class AccountDeletionToken(Base):
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+class RateLimitAction(str, Enum):
+    """What is counted per account (#6)."""
+    LOGIN = "login"
+    PASSWORD_RESET_EMAIL = "password_reset_email"
+    VERIFICATION_EMAIL = "verification_email"
+
+class RateLimit(Base):
+    """Recent attempts at one action on one account (#6).
+
+    Its own table, not columns on User, so a failed login doesn't change the
+    account's updated_at, and an app that turns the limits off never reads it.
+    """
+    __tablename__ = "rate_limits"
+    __table_args__ = {'schema': 'users'}
+
+    user_id = Column(
+        Integer, ForeignKey('users.users.id', ondelete='CASCADE'), primary_key=True,
+        autoincrement=False
+    )
+    action = Column(String(50), primary_key=True)  # a RateLimitAction value
+    window_started_at = Column(DateTime, nullable=False)
+    count = Column(Integer, nullable=False)
+    last_at = Column(DateTime, nullable=False)
+    # Set when the limit is reached
+    blocked_until = Column(DateTime, nullable=True)
+
 # Pydantic schemas for API
 class UserBase(BaseModel):
     email: NormalizedEmail

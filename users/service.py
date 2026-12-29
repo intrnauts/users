@@ -1,10 +1,11 @@
 import logging
+import math
 from datetime import datetime, timedelta
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from fastapi import HTTPException, status
 from .models import (
     User, UserCreate, UserUpdate, UserLogin, Token, UserResponse, UserStatus,
-    AdminUserResponse, PendingDeletion,
+    AdminUserResponse, PendingDeletion, RateLimitAction,
     PasswordResetRequest, PasswordResetConfirm,
     EmailVerificationConfirm, EmailVerificationResend,
     EmailChangeRequest, EmailChangeTokenAction, EmailChangeTokenPurpose,
@@ -159,15 +160,73 @@ class UserService:
         return await self.user_repo.get_user_by_username(username, scope=scope)
 
     async def authenticate_user(self, login_data: UserLogin) -> Optional[User]:
+        """The account for an email and password, or None if they don't match.
+
+        Raises 429 while login is paused for the account, whatever the password
+        (#6). See VerificationConfig.login_max_attempts.
+        """
+        user, _ = await self._authenticate(login_data)
+        return user
+
+    async def _authenticate(self, login_data: UserLogin) -> Tuple[Optional[User], int]:
+        """authenticate_user(), with the token version the password was checked at."""
         user = await self._find_by_email(login_data.email, login_data.scope)
         if not user:
-            return None
+            return None, 0
+
+        # Counted before the password is checked, so that guesses made at once
+        # can't all be checked before the first is counted
+        await self._count_login_attempt(user.id)
 
         auth_manager = get_auth_manager()
         if not auth_manager.verify_password(login_data.password, user.hashed_password):
-            return None
+            return None, 0
 
-        return user
+        # Read with the password that was just checked: if the password changes
+        # before the token is made, the token must not outlive the change (#7)
+        token_version = getattr(user, "token_version", 0) or 0
+        await self._clear_login_attempts(user.id)
+        return user, token_version
+
+    async def _count_login_attempt(self, user_id: int) -> None:
+        config = get_verification_config()
+        if not config.login_max_attempts:
+            return
+        period = timedelta(minutes=config.login_lockout_minutes)
+        now = datetime.utcnow()
+        retry_at = await self.user_repo.count_attempt(
+            user_id, RateLimitAction.LOGIN.value, now,
+            max_attempts=config.login_max_attempts, window=period, block_for=period
+        )
+        if retry_at:
+            seconds = max(1, math.ceil((retry_at - now).total_seconds()))
+            minutes = math.ceil(seconds / 60)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    "Too many failed login attempts. Try again in "
+                    f"{minutes} minute{'' if minutes == 1 else 's'}, or reset your password."
+                ),
+                headers={"Retry-After": str(seconds)},
+            )
+
+    async def _clear_login_attempts(self, user_id: int) -> None:
+        if get_verification_config().login_max_attempts:
+            await self.user_repo.clear_attempts(user_id, RateLimitAction.LOGIN.value)
+
+    async def _may_send_email(self, user_id: int, action: RateLimitAction) -> bool:
+        """Whether a public request may send this account another email (#6)."""
+        config = get_verification_config()
+        if not (config.email_min_interval_seconds or config.email_max_per_hour):
+            return True
+        retry_at = await self.user_repo.count_attempt(
+            user_id, action.value, datetime.utcnow(),
+            max_attempts=config.email_max_per_hour, window=timedelta(hours=1),
+            min_interval=timedelta(seconds=config.email_min_interval_seconds)
+        )
+        if retry_at:
+            logger.warning(f"Rate limit: no {action.value} sent to user {user_id}")
+        return retry_at is None
 
     async def status_refusal(self, user) -> Optional[str]:
         """Why this account can't be let in, or None if its status allows it.
@@ -209,17 +268,13 @@ class UserService:
         return "Your account is not active. Please contact an admin."
 
     async def login(self, login_data: UserLogin) -> Token:
-        user = await self.authenticate_user(login_data)
+        user, token_version = await self._authenticate(login_data)
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect email or password",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-
-        # Read with the password that was just checked: if the password changes
-        # before the token is made, the token must not outlive the change (#7)
-        token_version = getattr(user, "token_version", 0) or 0
 
         config = get_verification_config()
 
@@ -628,9 +683,14 @@ class UserService:
     async def resend_verification_email(
         self,
         request_data: EmailVerificationResend,
-        verification_url_template: str = None
+        verification_url_template: str = None,
+        *,
+        limited: bool = False
     ) -> bool:
         """Send a fresh verification link to an email address.
+
+        Pass limited=True when anyone can make the request, as the package's
+        route does: it applies the email limits (#6).
 
         Always returns True, whether or not the address belongs to an account,
         so the endpoint cannot be used to enumerate registered emails.
@@ -642,6 +702,9 @@ class UserService:
         # Nothing to do for an already verified address, and re-issuing a token
         # would let anyone invalidate a verified user's state.
         if user.is_verified:
+            return True
+
+        if limited and not await self._may_send_email(user.id, RateLimitAction.VERIFICATION_EMAIL):
             return True
 
         await self._send_verification_email(user, verification_url_template)
@@ -704,7 +767,9 @@ class UserService:
     async def request_password_reset(
         self,
         request_data: PasswordResetRequest,
-        reset_url_template: str = None
+        reset_url_template: str = None,
+        *,
+        limited: bool = False
     ) -> bool:
         """
         Request a password reset for a user.
@@ -712,6 +777,8 @@ class UserService:
         Args:
             request_data: Password reset request with user email
             reset_url_template: URL template for reset link (e.g., "https://app.com/reset?token={token}")
+            limited: Apply the email limits (#6). True when anyone can make the
+                request, as in the package's route
 
         Returns:
             Always returns True to prevent email enumeration
@@ -727,6 +794,10 @@ class UserService:
         # answer as for an unknown email, so the reply doesn't reveal the status.
         # Existing reset tokens are left alone; confirm refuses them while suspended.
         if user.status == UserStatus.SUSPENDED.value:
+            return True
+
+        # Before the old token is deleted, so the link already sent still works
+        if limited and not await self._may_send_email(user.id, RateLimitAction.PASSWORD_RESET_EMAIL):
             return True
 
         config = get_verification_config()
@@ -823,6 +894,7 @@ class UserService:
         # Update user's password through the repository rather than reaching
         # into its session, so non-SQLAlchemy repositories work too.
         await self.user_repo.set_password(user.id, new_hashed_password)
+        await self._clear_login_attempts(user.id)
 
         # The reset link reached only this inbox, which is the same proof a
         # verification link gives (#24). Mark the address verified, but leave

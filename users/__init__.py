@@ -11,6 +11,7 @@ from .models import (
     EmailVerificationConfirm, EmailVerificationResend,
     EmailChangeRequest, EmailChangeTokenAction, UserSuspend,
     AccountDeletion, AccountDeletionToken, AccountDeletionTokenPurpose,
+    RateLimit, RateLimitAction,
     AccountDeletionRequest, AccountDeletionTokenAction
 )
 
@@ -261,6 +262,7 @@ __all__ = [
     "EmailVerificationConfirm", "EmailVerificationResend",
     "EmailChangeRequest", "EmailChangeTokenAction", "UserSuspend",
     "AccountDeletion", "AccountDeletionToken", "AccountDeletionTokenPurpose",
+    "RateLimit", "RateLimitAction",
     "AccountDeletionRequest", "AccountDeletionTokenAction",
 
     # Authentication

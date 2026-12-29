@@ -239,7 +239,8 @@ def create_user_router(
             scope = await resolve_scope(request, request_data.scope)
             await user_service.resend_verification_email(
                 request_data.model_copy(update={"scope": scope}),
-                verification_url_template=verification_url_template
+                verification_url_template=verification_url_template,
+                limited=True
             )
             # Always return success to prevent email enumeration
             return {"message": "If the email exists and is unverified, a verification link has been sent"}
@@ -254,7 +255,8 @@ def create_user_router(
             scope = await resolve_scope(request, request_data.scope)
             await user_service.request_password_reset(
                 request_data.model_copy(update={"scope": scope}),
-                reset_url_template=password_reset_url_template
+                reset_url_template=password_reset_url_template,
+                limited=True
             )
             # Always return success to prevent email enumeration
             return {"message": "If the email exists, a password reset link has been sent"}

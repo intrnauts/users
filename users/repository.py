@@ -304,6 +304,9 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
 
         Password is not a field on UserUpdate, so it cannot be routed through
         update_user() - doing so silently discards it.
+
+        Must also revoke the access tokens already issued, by moving the user's
+        token_version (#7). Here the User model does it when the hash changes.
         """
         db_user = await self.get_user_by_id(user_id)
         if not db_user:
@@ -574,8 +577,11 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
             AccountDeletionToken.deletion_id == deletion_id
         ).delete(synchronize_session=False)
         if status is not None:
+            # A bulk update goes around the model's listeners, so this revokes
+            # the tokens from before the deactivation itself (#7)
             self.db.query(User).filter(User.id == deletion.user_id).update(
-                {User.status: status}, synchronize_session=False
+                {User.status: status, User.token_version: User.token_version + 1},
+                synchronize_session=False
             )
         self.db.delete(deletion)
         self.db.commit()

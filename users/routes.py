@@ -102,7 +102,11 @@ def create_user_router(
             current_user = Depends(get_current_active_user),
             user_service: UserService = Depends(get_user_service)
         ):
-            """Change user password (requires current password)"""
+            """Change user password (requires current password).
+
+            Signs the user out everywhere, this token included (#7). The
+            response carries a new token, so this device can stay signed in.
+            """
             success = await user_service.change_password(
                 current_user.id, password_data.current_password, password_data.new_password
             )
@@ -111,7 +115,8 @@ def create_user_router(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Failed to change password"
                 )
-            return {"message": "Password changed successfully"}
+            token = await user_service.issue_token(current_user.id)
+            return {"message": "Password changed successfully", **token.model_dump()}
 
         @router.post("/me/delete")
         async def request_account_deletion(

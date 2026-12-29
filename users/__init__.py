@@ -17,7 +17,7 @@ from .models import (
 # Authentication
 from .auth import (
     AuthConfig, AuthManager, PasswordManager, JWTManager,
-    configure_auth, get_auth_manager
+    configure_auth, get_auth_manager, token_is_current
 )
 
 # Database
@@ -265,7 +265,7 @@ __all__ = [
 
     # Authentication
     "AuthConfig", "AuthManager", "PasswordManager", "JWTManager",
-    "configure_auth", "get_auth_manager",
+    "configure_auth", "get_auth_manager", "token_is_current",
 
     # Database
     "DatabaseConfig", "SyncDatabaseManager", "AsyncDatabaseManager",

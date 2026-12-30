@@ -1305,16 +1305,29 @@ head, and run `alembic upgrade head` once.
 | v0.9.2 | none | | An admin reactivating or suspending an account cancels its pending self-delete request and links; a request's links answer 409 if an admin has already moved the account out of `inactive` |
 | v0.9.3 | none | | The verification and password-reset emails are plain text, with the app's `sender_name` in the subject. `POST /users/delete/keep` also takes the confirm token |
 | v0.9.4 | none | | The account notices (suspension, reactivation, email change, deletion) have new subjects and first lines that name the app (`sender_name`) |
+| v0.10.0 | `0008_add_user_token_version` | Required: the column is on `User`, so every user query fails without it | Needs Python 3.11. Store the token `POST /users/change-password` returns. An app that makes or checks tokens itself must handle `ver` ([details](#revoking-access-tokens)). Custom repositories: `set_password` must add 1 to `token_version` |
+| v0.10.0 | `0009_add_rate_limits` | Required unless all the limits are set to 0: every login fails without it | Login can answer 429. Custom repositories: `count_attempt` and `clear_attempts`, or there are no limits |
 
 Each version's details are in the changelog below.
 
 ## Changelog
 
-### Unreleased (on `dev`)
+### v0.10.0 (Latest)
+- 🔒 A **password reset or change revokes the access tokens** already issued to
+  the account. So does its return from `suspended` or `inactive`. Before, they
+  worked until they expired. `POST /users/change-password` returns a new token
+  for the device that made the change. New: `token_is_current()`, for apps that
+  check tokens themselves. The upgrade signs nobody out. See
+  [Revoking Access Tokens](#revoking-access-tokens) (#7)
+- 🔒 **Limits on failed logins and account emails**, on by default. Login for an
+  account pauses for 15 minutes after 10 wrong passwords (429), and the public
+  routes send it at most 1 reset and 1 verification email a minute, 5 of each an
+  hour. See [Rate Limits](#rate-limits) (#6)
 - ⚠️ Needs **Python 3.11** or later; 3.8 to 3.10 are end of life (#12)
-- No migration
+- 🐘 **Two migrations needed:** `0008_add_user_token_version` and
+  `0009_add_rate_limits`
 
-### v0.9.4 (Latest)
+### v0.9.4
 - 🐛 The eight **account notices** (suspended, reactivated, the three for an
   email change and the three for a deletion) now name the app (`sender_name`)
   in the subject and in the first line, and no longer start with a blank line.

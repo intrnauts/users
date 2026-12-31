@@ -189,7 +189,7 @@ Each app must be on the current release when it joins. Finishing the v0.10.0 rol
 
 ### Its own repo and board
 
-The service is a deployed app, not a library, so it gets its own **private** repo and GitHub Projects board, following the workspace standard: owned by `intrnauts`, issues first, session records, merged branches deleted automatically.
+The service is a deployed app, not a library, so it gets its own **private** repo, **`users-service`** (name decided 2026-12-31), and GitHub Projects board, following the workspace standard: owned by `intrnauts`, issues first, session records, merged branches deleted automatically.
 
 - It installs this package at a pinned version, like every other app.
 - Deployment details (domain, Dokploy setup, which apps it trusts) stay out of this public repo.
@@ -222,7 +222,7 @@ The service talks OpenID Connect from day one: no home-grown protocol first, and
 - Should linking always need the user's approval, or is "same verified email" enough?
 - How would Orbit's scopes and a global identity live side by side? The same question for the sites, if they move to separate accounts per site (sites#29).
 - ~~The name: `id.intrnauts.io` or `users.intrnauts.io`?~~ **Decided 2026-12-31: `users.intrnauts.io`.**
-- The service repo's name (`users` is the package's).
+- ~~The service repo's name (`users` is the package's).~~ **Decided 2026-12-31: `users-service`, private.**
 - Hosting: would it sit on the Dokploy VPS with the apps?
 
 ## When it's time to build

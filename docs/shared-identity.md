@@ -116,6 +116,55 @@ App Store guideline 4.8 covers App Store apps, not websites. An app that uses a 
 - **Not needed:** a visual flow builder, company SSO and SCIM, fine-grained authorization, connectors.
 - **Maybe later:** logins for AI agents (MCP), which build on OAuth.
 
+## A small service first, or the full one at once? (2026-12-31, undecided)
+
+On 2026-12-29 we suggested running the pilot through "a small version" of the central service rather than making dyner.z the provider. Manzoor asked what "small" would leave out, and whether building the full service at once makes more sense. This section compares the two. **Nothing is decided yet.**
+
+### What "small" can and can't mean
+
+Taken literally, "small" is a service that gives each person a permanent ID and lets dyner.z and intertainment link accounts through it, and nothing more. That doesn't quite work. To approve a link, the person signs in to the service, so they need an account there. If that account has its own password, they now have a third one, which is the opposite of the goal.
+
+So the realistic small version is **option 3 for two apps only**: dyner.z and intertainment sign in through the service, and the other apps stay as they are. The useful split isn't fewer features now and more later. It's **the full model, rolled out one app at a time.**
+
+### Hard to change later: decide before the pilot
+
+These shape every later app, so they should be designed for the full service even if they're built minimally:
+
+- **The permanent ID's format and the service's address (issuer).** Links and every app's profile rows are keyed on them.
+- **Key signing and rotation:** how apps check tokens. This is the contract between the client library and every app.
+- **The rule for joining an existing account:** the email must be verified on both sides. Merges are hard to undo.
+- **How a suspension reaches the apps:** the service tells each app, or each app asks the service. The leaning is toward immediate (2026-12-08). This shapes the client library, even with only two apps using it.
+- **Where Orbit's per-tenant accounts fit (#70).** It doesn't need solving now, but the ID model shouldn't rule it out.
+
+### Can safely come later
+
+- The other apps, one at a time, each in its own session.
+- Merging duplicate accounts across all the apps.
+- One place to see and manage every user.
+- Social sign-in, which builds on the linked-identities table.
+- Passkeys, authenticator-app MFA and an audit log.
+
+### The two strategies
+
+**The full service in one go:**
+
+- One password and one admin view sooner, in theory.
+- But every app changes at once, every app's accounts are merged at once, and nothing is usable until the whole thing is done.
+- It becomes the single point of failure for every login before it has proved itself.
+- It cuts against the workspace rule that each project's changes happen in its own session.
+
+**Staged (the pilot first, then one app at a time):**
+
+- The first step puts only two apps at risk, and tests the hard parts with real users: the protocol, key signing, linking and suspension.
+- Each later app is a routine upgrade, like a package release rolling out.
+- The risk is drift. A shortcut taken in the pilot (a hard-coded ID, skipped key rotation, no plan for suspension) becomes something every later app inherits. The guard is the "decide before the pilot" list above.
+
+**Either way,** once dyner.z signs in through the service, the service is production-critical. A small version still needs backups, monitoring, and a plan for when it's down.
+
+### Suggestion (not decided)
+
+Treat it as one decision: **build the central service, staged by app.** Settle the "decide before the pilot" list, then build only what the pilot needs. That would also answer the earlier question in favour of the central service rather than dyner.z as the provider. dyner.z as the provider only makes sense if the central service might never be built, and the three reasons above (links, one place to manage users, fewer versions) suggest it will be.
+
 ## Open questions
 
 - Is "keep it simple" still worth more than managing users in one place and keeping fewer versions in step?

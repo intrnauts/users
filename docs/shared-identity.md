@@ -53,7 +53,7 @@ From least to most change:
 
 1. **Harden email matching.** Match only verified emails. After the first match, store the other app's user ID and use it from then on, instead of matching by email every time. Small, and it fixes broken links after an email change. The app-to-app trust stays as it is.
 2. **Explicit account linking.** From intertainment, the user signs in to dyner.z once and approves the link, much like "Sign in with Google". intertainment stores the dyner.z user ID and a token limited to that user, instead of relying on app-to-app trust. Each app keeps its own accounts, but links are deliberate, reliable and approved by the user. This meets the main reason above without a new service.
-3. **A central identity service** (`id.intrnauts.io` or `users.intrnauts.io`, name not chosen; built from this package). It owns accounts and passwords and gives each person one permanent ID, using a standard protocol (OpenID Connect). Each app keeps its own sessions and data, and its local `users` row becomes a profile keyed by that ID. Links between apps use the ID. This is the "proper" endgame, and it also gives one password.
+3. **A central identity service** (`users.intrnauts.io`, name chosen 2026-12-31; built on this package). It owns accounts and passwords and gives each person one permanent ID, using a standard protocol (OpenID Connect). Each app keeps its own sessions and data, and its local `users` row becomes a profile keyed by that ID. Links between apps use the ID. This is the "proper" endgame, and it also gives one password.
    - The package becomes a service to run and keep up, not only a library. If it's down, nobody can sign in anywhere.
    - Existing accounts would need merging: the same email in several apps, with different passwords and IDs.
    - Scopes (#70) would need a place: Orbit's per-tenant accounts versus one global identity.
@@ -78,7 +78,7 @@ The rest of this section is the proposed way to get there. The details get settl
 
 ### One module for options 2 and 3
 
-The provider side could be one opt-in module in this package. Turned on in dyner.z, it gives option 2. Turned on in a central service, it gives option 3. So a dyner.z ↔ intertainment pilot isn't wasted if the central service comes later. Use an established library (Authlib, for example) for the protocol, and keep the accounts, rules and screens here.
+The provider side could be one opt-in module in this package. Turned on in dyner.z, it gives option 2. Turned on in a central service, it gives option 3. So a dyner.z ↔ intertainment pilot isn't wasted if the central service comes later. *(Proposed 2026-12-31 to replace this: the provider lives in the service's own repo, not in the package. See "The plan taking shape" below.)* Use an established library (Authlib, for example) for the protocol, and keep the accounts, rules and screens here.
 
 ### One "linked identities" table
 
@@ -165,6 +165,55 @@ These shape every later app, so they should be designed for the full service eve
 
 Treat it as one decision: **build the central service, staged by app.** Settle the "decide before the pilot" list, then build only what the pilot needs. That would also answer the earlier question in favour of the central service rather than dyner.z as the provider. dyner.z as the provider only makes sense if the central service might never be built, and the three reasons above (links, one place to manage users, fewer versions) suggest it will be.
 
+## The plan taking shape (2026-12-31, proposed, close to decided)
+
+Manzoor agrees with "the full model, rolled out one app at a time" and with treating it as one decision: **build the central service, staged by app**. The points below aren't final yet, except the name.
+
+### The name: `users.intrnauts.io` (decided 2026-12-31)
+
+### Rollout order
+
+The first step is no longer a "dyner.z ↔ intertainment pilot". Instead, apps join the service one at a time:
+
+1. **intertainment.** It's already on v0.10.0, low stakes (Manzoor's own app) and already where suspension and deletion fixes get tested. Its iOS app tests native sign-in early.
+2. **A simple second app, probably chakri.** It's web only and upgrades quickly. It probably shares at least one account with intertainment, so the rule for joining an existing account gets a small first test before dyner.z.
+3. **dyner.z.** It's the most complex app (many clients, its own tokens, roles coming in dyner.z#689) and probably has the most outside users, so it joins a service that has already been proven.
+4. **The rest in any order.** sites waits until sites#29 settles whether accounts are per site, which is the same question as Orbit's scopes. learn waits until it's on Python 3.12 and caught up generally.
+
+What this order costs:
+
+- **Links between apps are first used at app 3.** Until then, nothing calls another app on a user's behalf. The design for app-to-app tokens must still be settled before app 1, or its gaps would show up only after two apps depend on it. Meanwhile intertainment keeps its email-based link to dyner.z, then switches to the shared ID when dyner.z joins.
+- **Social sign-in for dyner.z (dyner.z#12) comes no earlier than app 3.**
+
+Each app must be on the current release when it joins. Finishing the v0.10.0 rollout (dyner.z#688, sites) can happen in parallel.
+
+### Its own repo and board
+
+The service is a deployed app, not a library, so it gets its own **private** repo and GitHub Projects board, following the workspace standard: owned by `intrnauts`, issues first, session records, merged branches deleted automatically.
+
+- It installs this package at a pinned version, like every other app.
+- Deployment details (domain, Dokploy setup, which apps it trusts) stay out of this public repo.
+- The rollout's parent issue could live there, with a sub-issue in each app's repo.
+- Hosting it is work for the dokploy project (`apps.json`, backups, monitoring), done before intertainment depends on it.
+- The repo has to exist before work on the service starts. Key signing (below) doesn't need it.
+
+### What goes in the package and what goes in the service
+
+Since no app will be the provider, the provider no longer needs to be a module in this package:
+
+- **This package:** accounts, passwords and email as today, plus the **client piece** every app uses to check the service's tokens (public/private key signing) and to receive suspensions.
+- **The service repo:** the OpenID Connect provider (built on an established library such as Authlib), the one place to manage users, and the deployment.
+
+That keeps the package smaller for the apps that pin it, and the client piece should change less often than the full package. The trade-off is that the provider code needs its own CI in the service repo.
+
+### OpenID Connect from the start
+
+The service talks OpenID Connect from day one: no home-grown protocol first, and no app acting as the provider. Two different meanings of "opt-in":
+
+- **In the service:** not optional. Signing in through OpenID Connect is the only way in. It's what the service is for.
+- **In the package:** the client piece stays **off by default** until each app turns it on, like scopes (#70). Otherwise a single release would force every app onto the service at once, which is the "all at once" approach this plan avoids.
+- **Once an app has joined:** its own password login is switched off, so there aren't two ways in with two sets of rules. How admins get in when the service is down is still to be settled.
+
 ## Open questions
 
 - Is "keep it simple" still worth more than managing users in one place and keeping fewer versions in step?
@@ -172,7 +221,8 @@ Treat it as one decision: **build the central service, staged by app.** Settle t
 - Which links matter first: dyner.z ↔ intertainment (proposed as the pilot), then intertainment ↔ learning?
 - Should linking always need the user's approval, or is "same verified email" enough?
 - How would Orbit's scopes and a global identity live side by side? The same question for the sites, if they move to separate accounts per site (sites#29).
-- The name: `id.intrnauts.io` or `users.intrnauts.io`?
+- ~~The name: `id.intrnauts.io` or `users.intrnauts.io`?~~ **Decided 2026-12-31: `users.intrnauts.io`.**
+- The service repo's name (`users` is the package's).
 - Hosting: would it sit on the Dokploy VPS with the apps?
 
 ## When it's time to build
